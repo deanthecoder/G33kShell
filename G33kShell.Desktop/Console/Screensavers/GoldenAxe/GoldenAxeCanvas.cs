@@ -30,11 +30,12 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
 {
     private const int EndFadeTicks = 45;
     private const int StageEndTicks = 180;
-    private const int IntroFadeTicks = 20;
-    private const int IntroDurationTicks = 120 + IntroFadeTicks * 2;
+    internal const int IntroFadeTicks = 20;
+    internal const int IntroDurationTicks = 120 + IntroFadeTicks * 2;
     private readonly ArcadeData[] m_areas = new ArcadeData[ArcadeData.AreaCount];
     private ArcadeData m_data;
     private Game m_game;
+    private ArcadeAudio m_audio;
     private ArcadeRenderer m_renderer;
     private readonly CodedController m_controller = new();
     private readonly KeyboardController m_keyboard = new();
@@ -50,6 +51,8 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
     private AnimatedTitle m_animatedTitle;
     private Rgb[] m_titlePalette;
     private int m_titleTicks;
+    private HeroSelection m_selection;
+    private Rgb[] m_selectionPalette;
     private bool m_fadeInTitle;
     private IArcadeMap m_map;
     private int[] m_mapTint;
@@ -58,8 +61,15 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
     public GoldenAxeCanvas(int width, int height) : base(width, height, 60) => Name = "goldenaxe";
     public override bool IsReadyToRun => ArcadeData.IsAvailable;
     private int StartingStage => Enumerable.Range(1, ArcadeData.AreaCount * 2 - 1).LastOrDefault(i => HasSwitch($"stage{i}"), 1);
-    private int EndDelayTicks => m_game.RescuingCaptives
-        ? CastleRescue.Duration : m_game.IsCamp && m_game.Complete ? EndFadeTicks : StageEndTicks;
+    internal static int EndDelayTicks(Game game) => game.RescuingCaptives
+        ? CastleRescue.Duration : game.IsCamp && game.Complete ? EndFadeTicks : StageEndTicks;
+
+    internal static int FadeLevel(Game game, int endTicks)
+    {
+        var fadeTicks = EndDelayTicks(game) - endTicks;
+        var duration = game.RescuingCaptives ? CastleRescue.FadeTicks : EndFadeTicks;
+        return fadeTicks < duration ? Math.Clamp(fadeTicks * 30 / duration, 0, 30) : Math.Min(30, game.TickCount);
+    }
     public bool IsInteractive => HasSwitch("play");
     public void SetKey(Key key, bool down)
     {
@@ -72,7 +82,9 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
         };
         if (character >= 0)
         {
-            if (down && Settings.Instance.GoldenAxeCharacter != character)
+            if (down && m_selection != null)
+                Interlocked.Exchange(ref m_requestedCharacter, character);
+            else if (down && Settings.Instance.GoldenAxeCharacter != character)
             {
                 Settings.Instance.GoldenAxeCharacter = character;
                 Settings.Instance.Save();
@@ -88,6 +100,20 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
     {
         ClearInput();
         base.StopScreensaver();
+        CloseAudio();
+    }
+
+    protected override void OnUnloaded()
+    {
+        base.OnUnloaded();
+        CloseAudio();
+    }
+
+    private void CloseAudio()
+    {
+        if (m_game != null)
+            m_game.PlaySound = null;
+        Interlocked.Exchange(ref m_audio, null)?.Dispose();
     }
 
     public override void OnLoaded(WindowManager windowManager)
@@ -121,6 +147,8 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
         if (m_title == null && m_animatedTitle == null)
             m_title = ArcadeTitleCard.Load("title.png", m_data.Palette.Length);
         m_titlePalette = null;
+        CloseAudio();
+        m_audio = HasSwitch("sfx") ? ArcadeAudio.TryOpen() : null;
         StartCycle();
         m_lastTime = Time;
         m_accumulator = 0;
@@ -167,10 +195,27 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
             }
 
             var requested = Interlocked.Exchange(ref m_requestedCharacter, -1);
+            if (m_selection != null)
+            {
+                if (m_selection.Tick(IsInteractive ? m_keyboard.Read() : default, requested))
+                {
+                    int hero = m_selection.Hero;
+                    if (IsInteractive && Settings.Instance.GoldenAxeCharacter != hero)
+                    {
+                        Settings.Instance.GoldenAxeCharacter = hero;
+                        Settings.Instance.Save();
+                    }
+                    if (m_game.Character != HeroDefinition.All[hero])
+                        StartGame(StartingStage, hero);
+                    m_selection = null;
+                    ClearInput();
+                }
+                continue;
+            }
             if (requested >= 0)
                 m_game.SelectCharacter(requested);
             m_game.Tick(IsInteractive ? m_keyboard.Read() : m_controller.Read(m_game));
-            if ((m_game.Complete || m_game.GameOver) && ++m_endTicks >= EndDelayTicks)
+            if ((m_game.Complete || m_game.GameOver) && ++m_endTicks >= EndDelayTicks(m_game))
             {
                 ClearInput();
                 if (m_game.GameOver)
@@ -197,6 +242,14 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
                 }
                 m_endTicks = 0;
             }
+        }
+        var fade = FadeLevel(m_game, m_endTicks);
+        if (m_audio is { } audio)
+        {
+            var music = m_introTicks > 0 ? 0 : m_titleTicks > 0 || m_selection != null ? 0xc5 :
+                m_map != null ? 0xc7 : ArcadeMusic.ForGame(m_game);
+            var levelVisible = m_map == null && m_introTicks == 0 && m_titleTicks == 0 && m_selection == null;
+            audio.Update(music, elapsed, levelVisible ? fade / 30f : 1f);
         }
         using (PixelScreen.Lock(out var pixels))
         {
@@ -235,9 +288,13 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
                 return;
             }
 
-            var fadeTicks = EndDelayTicks - m_endTicks;
-            var fadeDuration = m_game.RescuingCaptives ? CastleRescue.FadeTicks : EndFadeTicks;
-            var fade = fadeTicks < fadeDuration ? Math.Clamp(fadeTicks * 30 / fadeDuration, 0, 30) : Math.Min(30, m_game.TickCount);
+            if (m_selection != null)
+            {
+                m_selectionPalette ??= OpeningPalette(m_selection.Palette);
+                m_selection.Draw(pixels, m_selectionPalette);
+                return;
+            }
+
             pixels.SetPalette(GetFadePalette(fade));
             m_renderer.Draw(pixels, m_game, tint: HasSwitch("color") ? null : Foreground, effectOpacity: (byte)(255 * fade / 30),
                 showTerrainShade: HasSwitch("ao"));
@@ -255,16 +312,29 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
 
         LoadArea(m_game.AreaIndex + 1);
         m_game = m_game.ContinueIn(m_data);
+        if (m_audio != null)
+            m_game.PlaySound = m_audio.Play;
     }
 
     private void StartCycle()
     {
         var stage = StartingStage;
         LoadArea((stage - 1) / 2);
-        m_game = new Game(m_data, Settings.Instance.GoldenAxeCharacter, startInCamp: stage % 2 == 0, playOpening: stage == 1);
+        int hero = Settings.Instance.GoldenAxeCharacter;
+        StartGame(stage, hero);
+        m_selection = HeroSelection.Load(m_data, hero, demo: !IsInteractive);
+        m_selectionPalette = null;
+        Interlocked.Exchange(ref m_requestedCharacter, -1);
         m_endTicks = 0;
         m_fadeInTitle = m_introTicks > 0;
         m_titleTicks = m_animatedTitle != null ? AnimatedTitle.DurationTicks : m_title == null ? 0 : ArcadeTitleCard.DurationTicks;
+    }
+
+    private void StartGame(int stage, int hero)
+    {
+        m_game = new Game(m_data, hero, startInCamp: stage % 2 == 0, playOpening: stage == 1);
+        if (m_audio != null)
+            m_game.PlaySound = m_audio.Play;
     }
 
     private void LoadArea(int area)
@@ -279,6 +349,7 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
         m_fadePalettes = null;
         m_introPalette = null;
         m_titlePalette = null;
+        m_selectionPalette = null;
         m_mapTint = null;
         base.OnSkinChanged(skin);
     }
@@ -288,20 +359,22 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
 
     private Rgb[] GetFadePalette(int level)
     {
-        if (m_fadePalettes == null)
-        {
-            var source = GetPixelPalette();
-            var background = source[m_data.Black];
-            m_fadePalettes = new Rgb[31][];
-            for (var step = 0; step <= 30; step++)
-            {
-                m_fadePalettes[step] = source.Select(c => new Rgb(
-                    (byte)(background.R + (c.R - background.R) * step / 30),
-                    (byte)(background.G + (c.G - background.G) * step / 30),
-                    (byte)(background.B + (c.B - background.B) * step / 30))).ToArray();
-            }
-        }
+        m_fadePalettes ??= CreateFadePalettes(GetPixelPalette(), m_data.Black);
         return m_fadePalettes[level];
+    }
+
+    internal static Rgb[][] CreateFadePalettes(Rgb[] source, byte black)
+    {
+        var background = source[black];
+        var palettes = new Rgb[31][];
+        for (var step = 0; step <= 30; step++)
+        {
+            palettes[step] = source.Select(c => new Rgb(
+                (byte)(background.R + (c.R - background.R) * step / 30),
+                (byte)(background.G + (c.G - background.G) * step / 30),
+                (byte)(background.B + (c.B - background.B) * step / 30))).ToArray();
+        }
+        return palettes;
     }
 
     protected override Rgb[] GetPixelPalette() => m_data == null ? [Rgb.Black] : HasSwitch("color")

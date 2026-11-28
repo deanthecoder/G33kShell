@@ -603,13 +603,21 @@ public class GoldenAxeTests
         {
             var shellScreen = new ScreenData(80, 25);
             canvas.StartScreensaver(shellScreen);
-            // Step past the bundled intro and title before sampling gameplay.
-            typeof(GoldenAxeCanvas).GetField("m_accumulator",
-                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!.SetValue(canvas, 6.0);
-            canvas.UpdateFrame(shellScreen);
+            const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var accumulator = typeof(GoldenAxeCanvas).GetField("m_accumulator", flags)!;
+            var game = (Game)typeof(GoldenAxeCanvas).GetField("m_game", flags)!.GetValue(canvas)!;
+            // Sample a gameplay frame after the title, character selection and opening fade.
+            for (var second = 0; game.TickCount < 30 && second < 30; second++)
+            {
+                if (interactive)
+                    canvas.SetKey(Avalonia.Input.Key.LeftCtrl, true);
+                accumulator.SetValue(canvas, 1.0);
+                canvas.UpdateFrame(shellScreen);
+            }
+            Assert.That(game.TickCount, Is.GreaterThanOrEqualTo(30), "Gameplay must be visible before checking its shadows.");
 
             using var screenLock = manager.PixelScreen.Lock(out var frame);
-            // Use a white palette to isolate coverage from the opening fade.
+            // A white palette isolates the darkening from the sprite and scenery colours.
             frame.SetPalette(Enumerable.Repeat(Rgb.White, frame.Palette.Length).ToArray());
             var colors = new int[frame.Pixels.Length];
             CopyWithoutTerrainAtmosphere(frame, colors);

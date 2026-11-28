@@ -332,6 +332,8 @@ public class PixelScreenData
 
     internal void SetPixelAtOffset(int offset, byte colorIndex, byte lightAttenuation = 0, bool keepTerrainShade = false)
     {
+        if (m_spriteOpacity == 0)
+            return;
         if (m_spriteOpacity < 255)
         {
             m_translucent ??= new (PixelColor Background, byte Opacity, int Group)[Pixels.Length];
