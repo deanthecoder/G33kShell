@@ -1834,6 +1834,78 @@ public class GoldenAxeGameplayTests
         Assert.That(takeoffY - highestY, Is.InRange(124, 128));
     }
 
+    [TestCase(0, 48)]
+    [TestCase(1, 342)]
+    [TestCase(2, 918)]
+    public void HoldingAttackInARunningJumpPlungesAndHitsTheLaneBelow(int character, int plungeFrame)
+    {
+        var game = new Game(m_areas[0], character, new Random(0));
+        var hero = game.Hero;
+        var run = new GameInput(X: 1, Run: true);
+        for (var tick = 0; tick < 12; tick++)
+            game.Tick(run);
+        game.Tick(run with { Jump = true });
+        while (hero.State == FighterState.Crouching)
+            game.Tick(default);
+        for (var tick = 0; tick < 15 && hero.Animation.Address != game.Character.Plunge; tick++)
+            game.Tick(new GameInput(Attack: true));
+
+        Assert.That(hero.State, Is.EqualTo(FighterState.Jumping));
+        Assert.That(hero.Animation.Current.Frame, Is.EqualTo(plungeFrame));
+        Assert.That(WeaponSwipe.Sample(hero), Is.Null);
+
+        var x = hero.X + 10;
+        var below = game.Add(ActorKind.Heninger, Moves.Heninger, 0x18, 48, x, hero.Z);
+        var otherLane = game.Add(ActorKind.Heninger, Moves.Heninger, 0x18, 48, x, hero.Z + 12);
+        foreach (var target in new[] { below, otherLane })
+            target.SetState(FighterState.Chuckling);
+        for (var tick = 0; tick < 70 && hero.State == FighterState.Jumping; tick++)
+            game.Tick(default);
+
+        Assert.That(hero.State, Is.EqualTo(FighterState.Idle));
+        Assert.That(below.Health, Is.EqualTo(32), "The plunge persists after release and hits once.");
+        Assert.That(otherLane.Health, Is.EqualTo(48));
+        Assert.That(hero.Vx, Is.Zero, "The next jump starts without leftover run momentum.");
+    }
+
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    public void StandingJumpOrTappingAttackUsesTheOrdinaryAirSlash(bool running, bool holdAttack)
+    {
+        var game = new Game(m_areas[0], character: 1, random: new Random(0));
+        var hero = game.Hero;
+        game.Tick(new GameInput(X: running ? 1 : 0, Jump: true, Run: running));
+        while (hero.State == FighterState.Crouching)
+            game.Tick(default);
+        game.Tick(new GameInput(Attack: true));
+        Assert.That(hero.Animation.Address, Is.EqualTo(hero.Moves.JumpAttack));
+        for (var tick = 0; tick < 70 && hero.State == FighterState.Jumping; tick++)
+        {
+            game.Tick(new GameInput(Attack: holdAttack));
+            Assert.That(hero.Animation.Address, Is.Not.EqualTo(game.Character.Plunge));
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void AutoplayCanCommitToAPlungeAgainstAnAlignedEnemy(bool enabled)
+    {
+        var game = new Game(m_areas[0], character: 1, random: new Random(0));
+        var hero = game.Hero;
+        var target = game.Add(ActorKind.Heninger, Moves.Heninger, 0x18, 48, hero.X + 50, hero.Z);
+        target.SetState(FighterState.Chuckling);
+        var controller = new CodedController(enabled);
+        var input = controller.Read(game);
+        Assert.That(input.Jump, Is.EqualTo(enabled));
+        Assert.That(input.Run, Is.EqualTo(enabled));
+        if (!enabled)
+            return;
+        game.Tick(input);
+        for (var tick = 0; tick < 30 && hero.Animation.Address != game.Character.Plunge; tick++)
+            game.Tick(controller.Read(game));
+        Assert.That(hero.Animation.Address, Is.EqualTo(game.Character.Plunge));
+    }
+
     [Test]
     public void JumpingDoesNotPullTheVerticalCameraUpAndDown()
     {

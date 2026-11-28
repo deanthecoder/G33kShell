@@ -1519,15 +1519,20 @@ internal sealed class Game
                 actor.Vy += 0.25;
                 if (FellIntoPit(actor))
                     return;
-                if (input.Attack && actor.Moves.JumpAttack != 0 && actor.Animation.Address != actor.Moves.JumpAttack)
+                var plunging = actor == Hero && actor.Animation.Address == Character.Plunge;
+                if (!plunging && input.Attack && actor.Moves.JumpAttack != 0 && actor.Animation.Address != actor.Moves.JumpAttack)
                 {
                     actor.Animation.Play(actor.Moves.JumpAttack, true, true);
                     actor.Struck.Clear();
                 }
-                if (actor.Animation.Address == actor.Moves.JumpAttack || actor.Animation.Address == Moves.BrotherChargeImpact)
+                if (plunging)
+                    ResolveAttack(actor);
+                else if (actor.Animation.Address == actor.Moves.JumpAttack || actor.Animation.Address == Moves.BrotherChargeImpact)
                 {
                     ResolveAttack(actor);
-                    actor.Animation.Tick();
+                    // A running air slash can continue into the held plunge pose.
+                    if (actor.Animation.Tick() && actor == Hero && Math.Abs(actor.Vx) > 2 && input.Attack)
+                        actor.Animation.Play(Character.Plunge);
                 }
                 var landingY = Ground(actor.X, actor.Z);
                 if (actor.IsMount)
@@ -1536,7 +1541,7 @@ internal sealed class Game
                 {
                     actor.Y = landingY;
                     AddLandingDust(actor);
-                    if (actor.IsMount)
+                    if (actor.IsMount || plunging)
                         actor.Vx = actor.Vy = 0;
                     actor.SetState(FighterState.Idle, actor.Moves.Idle);
                 }

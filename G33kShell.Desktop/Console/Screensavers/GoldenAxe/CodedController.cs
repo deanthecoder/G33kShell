@@ -19,7 +19,7 @@ namespace G33kShell.Desktop.Console.Screensavers.GoldenAxe;
 /// <remarks>
 /// This coded policy can later be replaced by a trained input policy.
 /// </remarks>
-internal sealed class CodedController
+internal sealed class CodedController(bool usePlunges = true)
 {
     private Fighter m_escapingHero;
     private double m_escapeZ;
@@ -27,6 +27,7 @@ internal sealed class CodedController
     private int? m_magicWaitTick;
     private Fighter m_lightningJumpHero;
     private Fighter m_edgeWaitingHero;
+    private Fighter m_plungeTarget;
 
     public GameInput Read(Game game)
     {
@@ -55,10 +56,20 @@ internal sealed class CodedController
             .ThenBy(a => Math.Abs(a.X - hero.X) + Math.Abs(a.Z - hero.Z) * 3).FirstOrDefault();
         if (hero.State == FighterState.Jumping)
         {
+            if (m_plungeTarget is { } plungeTarget)
+            {
+                var next = plungeTarget.X - hero.Facing * 8;
+                var steer = plungeTarget.Vulnerable && Math.Abs(next - hero.X) > 2 ? Math.Sign(next - hero.X) : 0;
+                if (Math.Abs(game.Ground(hero.X + steer * 8, hero.Z) - game.Ground(hero.X, hero.Z)) > 8)
+                    steer = 0;
+                return new GameInput(steer, Attack: true);
+            }
             if (Math.Abs(hero.Vx) < 2 && game.Ground(hero.X + hero.Facing * 16, hero.Z) >= 5248)
                 return default;
             return new GameInput(hero.Facing, Attack: target != null && Math.Abs(target.X - hero.X) < 55);
         }
+        if (hero.State != FighterState.Crouching)
+            m_plungeTarget = null;
         if (hero == game.Hero && ShouldCastMagic(game))
             return new GameInput(Magic: true);
         if (hero.IsFree && AvoidCrowd(game, hero) is { } escape)
@@ -110,6 +121,15 @@ internal sealed class CodedController
         if (item == null && targetInShot && hero == game.Hero && Math.Abs(hero.Vx) >= 3 && Math.Abs(dx) < 62 && Math.Abs(dz) < 5 &&
             chargeEnd is >= 0 and <= 320)
             return new GameInput(Math.Sign(dx), Attack: true, Run: true);
+        if (usePlunges && !game.IsCamp && hero == game.Hero && hero.IsFree && item == null && targetInShot &&
+            target.IsEnemy && target.Mount == null && target.Health > 6 && Math.Abs(dx) is >= 44 and <= 60 &&
+            Math.Abs(dz) < 5 && Math.Abs(target.Y - hero.Y) <= 8 &&
+            Enumerable.Range(1, (int)Math.Ceiling(Math.Abs(dx) / 8)).All(step =>
+                Math.Abs(game.Ground(hero.X + Math.Sign(dx) * step * 8, hero.Z) - hero.Y) <= 8))
+        {
+            m_plungeTarget = target;
+            return new GameInput(Math.Sign(dx), Jump: true, Run: true);
+        }
         if (item == null && target != null && Math.Abs(dx) < (hero.IsMount ? 28 : 12) && Math.Abs(dz) < 7)
         {
             var retreat = dx == 0 ? (hero.X > game.Progress + 160 ? -1 : 1) : -Math.Sign(dx);
