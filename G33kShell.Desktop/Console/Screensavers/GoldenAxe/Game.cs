@@ -344,7 +344,7 @@ internal sealed class Game
                 }
                 foreach (var enemy in Actors.Where(a => a.IsEnemy && a.State is not (FighterState.Emerging or FighterState.Entering) && a.Health > 0 && a.HeldBy == null && Project(a.X, a.Z, a.Y).X is >= -20 and <= 340).ToArray())
                 {
-                    Hit(Hero, enemy, new[] { 0, 4, 8, 16, 24, 32, 48 }[MagicLevel], true);
+                    Hit(Hero, enemy, new[] { 0, 4, 8, 16, 24, 32, 40 }[MagicLevel], true);
                     // Grounded victims crumple after the spell; airborne victims still fall naturally.
                     if (enemy.Y + 1 >= Ground(enemy.X, enemy.Z))
                     {

@@ -386,7 +386,7 @@ public class GoldenAxeGameplayTests
         }
         game.Tick(default);
         Assert.That(game.ActiveMagicEffects[game.MagicTick].Any(s => s[0] == 681), Is.True);
-        Assert.That(enemy.Health, Is.EqualTo(16));
+        Assert.That(enemy.Health, Is.EqualTo(24), "The dragon deals 40 damage in the arcade.");
         while (game.MagicTick >= 0)
             game.Tick(default);
         Assert.That(game.DragonSmoke, Is.Not.Empty);
