@@ -26,7 +26,7 @@ internal sealed class CodedController(bool usePlunges = true)
     private Game m_magicGame;
     private int? m_magicWaitTick;
     private Fighter m_lightningJumpHero;
-    private Fighter m_edgeWaitingHero;
+    private (Fighter Hero, Fighter Target, int StartTick) m_edgeWait;
     private Fighter m_plungeTarget;
 
     public GameInput Read(Game game)
@@ -84,26 +84,31 @@ internal sealed class CodedController(bool usePlunges = true)
             item = null;
         var heroScreenX = game.ProjectView(hero.X, hero.Z, hero.Y).X;
         var targetScreenX = target == null ? 160 : game.ProjectView(target.X, target.Z, target.Y).X;
+        var waitingForTarget = m_edgeWait.Hero == hero && m_edgeWait.Target == target;
         if (!game.IsCamp && game.Hero.Health > 12 && hero.IsFree && item == null && target != null && target.IsFree &&
             (target.IsEnemy || target.Rider?.IsEnemy == true) && Math.Abs(target.Y - hero.Y) <= 24 &&
             !game.Actors.Any(a => game.HasImminentStrike(a) && Math.Abs(a.X - hero.X) < 65 &&
                 Math.Abs(a.Z - hero.Z) < 12 && Math.Abs(a.Y - hero.Y) < 12) &&
             (targetScreenX < 16 && heroScreenX < 32 || targetScreenX > 304 && heroScreenX > 288 ||
-             m_edgeWaitingHero == hero && targetScreenX is < 16 or > 304) &&
+             waitingForTarget && targetScreenX is < 16 or > 304) &&
             !game.Actors.Any(a => a.IsEnemy && a.Health > 0 &&
                 game.ProjectView(a.X, a.Z, a.Y).X is >= 48 and <= 272))
         {
-            m_edgeWaitingHero = hero;
-            var inward = heroScreenX < 48 ? 1 : heroScreenX > 272 ? -1 : 0;
-            // Make room even when an arriving enemy is already within striking distance.
-            // Hold the inner position until it follows us fully into the shot.
-            if (inward == 0)
-                return default;
-            if (Enumerable.Range(1, 16).All(step =>
-                    Math.Abs(game.Ground(hero.X + inward * step, hero.Z) - hero.Y) <= 8))
-                return new GameInput(X: inward);
+            if (!waitingForTarget)
+                m_edgeWait = (hero, target, game.TickCount);
+            // Some enemies stop just beyond the camera. Resume approaching if they stay there.
+            if (game.TickCount - m_edgeWait.StartTick < 120)
+            {
+                var inward = heroScreenX < 48 ? 1 : heroScreenX > 272 ? -1 : 0;
+                if (inward == 0)
+                    return default;
+                if (Enumerable.Range(1, 16).All(step =>
+                        Math.Abs(game.Ground(hero.X + inward * step, hero.Z) - hero.Y) <= 8))
+                    return new GameInput(X: inward);
+            }
         }
-        m_edgeWaitingHero = null;
+        else
+            m_edgeWait = default;
         if (target == null && item == null && (game.IsCamp || !game.CanAdvance))
             return default;
         var tx = item?.X ?? target?.X ?? hero.X + 80;

@@ -29,6 +29,8 @@ internal sealed class Game
     internal const int PickupFadeTicks = 15;
     internal const int ClayHeningerPalette = 0x1f;
     internal const int ClayLongmoanPalette = 0x7d;
+    internal const int EagleSkeletonPalette = 0x71;
+    internal const int CastleKnightPalette = 0x88;
     internal const int StageFiveDoorPalette = 0x68;
     internal const int StageFiveDoorAjarFrame = 770;
     internal const int StageFiveDoorOpenFrame = 771;
@@ -76,7 +78,6 @@ internal sealed class Game
     private bool m_deathAdderEntered;
     private Fighter m_meleeLeft;
     private Fighter m_meleeRight;
-    private readonly Queue<(SpawnDefinition Spawn, int Tick)> m_brotherEntrances = new();
     private int? m_openingFinishedTick;
     public byte HudOpacity
     {
@@ -139,11 +140,11 @@ internal sealed class Game
     public int[][][] ActiveMagicEffects { get; private set; } = [];
     private bool FinalWaveSpawned => m_stopIndex == m_data.Stops.Length - 1 && m_spawnIndex == m_data.Spawns.Length;
     public bool CanAdvance => !IsCamp && !Complete && !GameOver && Hero.Health > 0 && !FinalWaveSpawned && Progress < m_data.Stops[m_stopIndex] &&
-        m_brotherEntrances.Count == 0 && !Actors.Any(a => a.IsEnemy && !a.IsGone);
+        !Actors.Any(a => a.IsEnemy && !a.IsGone);
     public int BossPaletteTick { get; private set; } = -1;
     public bool Boss => Progress >= m_data.Stops[^1];
     // A familiar player can anticipate the next nearby wave, but not beyond a scroll lock.
-    internal bool HasUpcomingEnemies => !IsCamp && (m_brotherEntrances.Count != 0 ||
+    internal bool HasUpcomingEnemies => !IsCamp && (Actors.Any(a => a.State == FighterState.Entering && a.EntranceDoor != null && a.SpawnParameter != 0) ||
         m_data.Spawns.Skip(m_spawnIndex).TakeWhile(s => s.Trigger <= Math.Min(Progress + 64, m_data.Stops[m_stopIndex]))
             .Any(s => s.IsEnemy));
 
@@ -201,7 +202,6 @@ internal sealed class Game
         m_magicTargets.Clear();
         m_stoneBodies.Clear();
         m_openedSkeletonMounds.Clear();
-        m_brotherEntrances.Clear();
         var range = CameraRange();
         CameraY = Math.Clamp(150 - (Project(Hero.X, Hero.Z, Hero.Y).Y - CameraY), range.Low, range.High);
         ViewCamera.Reset(CameraX, CameraY);
@@ -378,11 +378,6 @@ internal sealed class Game
             Spawn(m_data.Spawns[m_spawnIndex++]);
         if (!IsCamp && AreaIndex == 4 && !m_deathAdderEntered && Progress >= m_data.Stops[^1])
             EnterDeathAdder();
-        while (m_brotherEntrances.TryPeek(out var brother) && TickCount >= brother.Tick)
-        {
-            m_brotherEntrances.Dequeue();
-            EnterBadBrother(brother.Spawn);
-        }
         if (!IsCamp && AreaIndex == 0 && m_stopIndex == 0 && !Actors.Any(a => a.IsEnemy && !a.IsGone && a.State != FighterState.Sleeping))
         {
             foreach (var enemy in Actors.Where(a => a.IsEnemy && a.State == FighterState.Sleeping))
@@ -509,7 +504,7 @@ internal sealed class Game
             ? CameraY + Math.Max(0, 64 - Project(body.X, body.Z, body.Y).Y)
             : feetTarget - (z - Math.Floor(z / 4) + Math.Min(body.Y, floor) - 4096);
         CameraY += Math.Clamp(Math.Clamp(desiredY, cameraRange.Low, cameraRange.High) - CameraY, -2, 2);
-        var enemies = m_brotherEntrances.Count != 0 || Actors.Any(a => a.IsEnemy && !a.IsGone);
+        var enemies = Actors.Any(a => a.IsEnemy && !a.IsGone);
         if (!enemies && (Progress >= stop || FinalWaveSpawned))
         {
             if (++m_clearTicks > 30)
@@ -537,7 +532,7 @@ internal sealed class Game
 
         // $ffed5a counts allocated encounter actors, including this actor and other waiting reinforcements.
         // A rider and its beast occupy one encounter slot. Spell effects, pickups and stone bodies occupy none.
-        var slots = m_brotherEntrances.Count + Actors.Count(a => !a.IsGone &&
+        var slots = Actors.Count(a => !a.IsGone &&
             (a.IsEnemy || a.Kind == ActorKind.Thief || a.Kind == ActorKind.Villager && a.Animation.Address != 0xa1ae));
         // The castle script reserves Adder at scroll $1325, before his throne sequence starts at $14c0.
         if (!IsCamp && AreaIndex == 4 && Progress >= 0x1325 && !m_deathAdderEntered)
@@ -560,7 +555,7 @@ internal sealed class Game
 
     private void SpawnClayEnemy(ActorKind kind, Moves moves, int palette, SpawnDefinition spawn)
     {
-        var enemy = Add(kind, moves, palette, 16, spawn.X, spawn.Z);
+        var enemy = Add(kind, moves, palette, 24, spawn.X, spawn.Z);
         enemy.SpawnParameter = spawn.Parameter;
         enemy.SetState(FighterState.Entering, kind == ActorKind.Heninger ? 0x1c164 : 0x2111e);
     }
@@ -576,9 +571,9 @@ internal sealed class Game
             case 0x23bda: SpawnSkeletonMound(spawn); break;
             case 0x2536e: Add(ActorKind.Skeleton, Moves.Skeleton, 0x6f, 24, spawn.X, spawn.Z, spawn.Parameter); break;
             case 0x2538a: SpawnSkeletonMound(spawn); break;
-            case 0x25352: Add(ActorKind.Skeleton, Moves.Skeleton, 0x70, 16, spawn.X, spawn.Z, spawn.Parameter); break;
-            case 0x2a338: Add(ActorKind.Knight, Moves.Knight, 0x87, 32, spawn.X, spawn.Z, spawn.Parameter); break;
-            case 0x29364: AddBadBrother(spawn, 0x39).SpawnParameter = spawn.Parameter; break;
+            case 0x25352: Add(ActorKind.Skeleton, Moves.Skeleton, 0x70, 40, spawn.X, spawn.Z, spawn.Parameter); break;
+            case 0x2a338: Add(ActorKind.Knight, Moves.Knight, CastleKnightPalette, 48, spawn.X, spawn.Z, spawn.Parameter); break;
+            case 0x29364: AddBadBrother(spawn, 0x39, 48).SpawnParameter = spawn.Parameter; break;
             case 0x1a0a8: Add(ActorKind.Heninger, Moves.Heninger, 0x1a, 16, spawn.X, spawn.Z, spawn.Parameter); break;
             case 0x1f016: Add(ActorKind.Longmoan, Moves.FastLongmoan, 0x7b, 16, spawn.X, spawn.Z, spawn.Parameter); break;
             case 0x21854: Add(ActorKind.Amazon, Moves.Amazon, 0x63, 16, spawn.X, spawn.Z, spawn.Parameter); break;
@@ -587,18 +582,18 @@ internal sealed class Game
             case 0x2f60a: case 0x2f61c: case 0x306aa: SpawnMount(ActorKind.BlueDragon, spawn); break;
             case 0x317b8: SpawnMount(ActorKind.RedDragon, spawn); break;
             case 0x2a358:
-                var knight = Add(ActorKind.Knight, Moves.Knight, 0x86, 32, spawn.X, spawn.Z, spawn.Parameter);
+                var knight = Add(ActorKind.Knight, Moves.Knight, 0x86, 32, spawn.X, spawn.Z);
                 EnterDoor(knight, spawn);
                 break;
             case 0x18b50: Add(ActorKind.Heninger, Moves.Heninger, 0x1d, 16, spawn.X, spawn.Z, spawn.Parameter); break;
-            case 0x18b28: Add(ActorKind.Heninger, Moves.Heninger, 0x1b, AreaIndex == 0 && m_stopIndex == 0 ? 8 : 16, spawn.X, spawn.Z, spawn.Parameter); break;
+            case 0x18b28: Add(ActorKind.Heninger, Moves.Heninger, 0x1b, AreaIndex == 2 || AreaIndex == 0 && m_stopIndex == 0 ? 8 : 16, spawn.X, spawn.Z, spawn.Parameter); break;
             case 0x18b3c: case 0x18ba6: SpawnForestReinforcement(spawn, ActorKind.Heninger, Moves.Heninger, 0x18); break;
-            case 0x1c846: Add(ActorKind.Longmoan, Moves.Longmoan, 0x79, 16, spawn.X, spawn.Z, spawn.Parameter); break;
+            case 0x1c846: Add(ActorKind.Longmoan, Moves.Longmoan, 0x79, AreaIndex == 2 ? 8 : 16, spawn.X, spawn.Z, spawn.Parameter); break;
             case 0x1c868: Add(ActorKind.Longmoan, Moves.Longmoan, 0x78, 16, spawn.X, spawn.Z, spawn.Parameter); break;
             case 0x1dc3e: SpawnForestReinforcement(spawn, ActorKind.Longmoan, Moves.FastLongmoan, 0x77); break;
             case 0x282ec:
-                // The two Stage 5 records share a trigger and doorway, but carry separate delays.
-                m_brotherEntrances.Enqueue((spawn, TickCount + spawn.Parameter));
+                // Both brothers occupy encounter slots before the first door opens.
+                EnterDoor(AddBadBrother(spawn, 0x38), spawn);
                 break;
             case 0x282d4: AddBadBrother(spawn, 0x38).SpawnParameter = spawn.Parameter; break;
             case 0x2c264: case 0x2c276: case 0x2b10c: SpawnMount(ActorKind.Chicken, spawn); break;
@@ -675,35 +670,31 @@ internal sealed class Game
         }
     }
 
-    private void EnterBadBrother(SpawnDefinition spawn)
-    {
-        var brother = AddBadBrother(spawn, 0x38);
-        EnterDoor(brother, spawn);
-    }
-
     private static void EnterDoor(Fighter actor, SpawnDefinition spawn)
     {
         actor.EntranceDoor = spawn;
+        actor.SpawnParameter = spawn.Parameter;
         actor.Z = spawn.Z - DoorInteriorDepth;
         actor.SetState(FighterState.Entering, actor.Moves.Walk);
     }
 
-    private Fighter AddBadBrother(SpawnDefinition spawn, int palette)
+    private Fighter AddBadBrother(SpawnDefinition spawn, int palette, int health = 32)
     {
-        var brother = Add(ActorKind.BadBrother, Moves.Brother, palette, 32, spawn.X, spawn.Z);
+        var brother = Add(ActorKind.BadBrother, Moves.Brother, palette, health, spawn.X, spawn.Z);
         brother.NextChuckleAge = 0;
         return brother;
     }
 
     private void SpawnSkeletonMound(SpawnDefinition spawn)
     {
-        var skeleton = Add(ActorKind.Skeleton, Moves.Skeleton, spawn.Routine == 0x2538a ? 0x6f : 0x73, 16, spawn.X, spawn.Z);
+        var castle = spawn.Routine == 0x2538a;
+        var skeleton = Add(ActorKind.Skeleton, Moves.Skeleton, castle ? 0x6f : EagleSkeletonPalette,
+            castle ? 24 : 16, spawn.X, spawn.Z);
         // Only authored rise spawns use cracks; the final castle guards arrive standing.
         if (!IsSkeletonMound(spawn) || !m_data.Spawns.Contains(spawn))
             return;
 
         skeleton.SpawnParameter = spawn.Parameter;
-        skeleton.Palette = 0x6f;
         skeleton.Facing = Hero.X < spawn.X ? -1 : 1;
         var animation = AreaIndex == 4 ? SkeletonEmergence.CastleAnimation : SkeletonEmergence.Animation;
         skeleton.SetState(FighterState.Emerging, animation);
@@ -751,7 +742,8 @@ internal sealed class Game
             (4, _) => (ActorKind.Amazon, Moves.Amazon, 0x65),
             _ => (ActorKind.Longmoan, Moves.Longmoan, 0x79)
         };
-        var rider = Add(riderKind, moves, palette, 16, spawn.X, spawn.Z);
+        var riderHealth = AreaIndex == 2 && (spawn.Routine is 0x317b8 or 0x306aa) ? 8 : 16;
+        var rider = Add(riderKind, moves, palette, riderHealth, spawn.X, spawn.Z);
         var beast = Add(kind, kind == ActorKind.Chicken ? Moves.Chicken : Moves.BlueDragon,
             kind switch { ActorKind.Chicken => 0x23, ActorKind.BlueDragon => 0x43, _ => 0x44 }, 99, spawn.X, spawn.Z);
         Mount(rider, beast);

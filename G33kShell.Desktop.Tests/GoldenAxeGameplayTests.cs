@@ -3026,6 +3026,7 @@ public class GoldenAxeGameplayTests
         game.Tick(default);
         var skeleton = game.Actors.Single(a => a.Kind == ActorKind.Skeleton && a.X == spawn.X && a.Z == spawn.Z);
         Assert.That(skeleton.State, Is.EqualTo(FighterState.Emerging));
+        Assert.That(skeleton.Health, Is.EqualTo(24));
         if (spawn.Parameter is > 0 and < 0x1000)
         {
             Assert.That(skeleton.StateTicks, Is.Zero);
@@ -3125,6 +3126,7 @@ public class GoldenAxeGameplayTests
         game.Tick(default);
         var knights = game.Actors.Where(a => a.Kind == ActorKind.Knight).ToArray();
         Assert.That(knights.Select(a => a.SpawnParameter), Is.EqualTo(new[] { 0x1003, 0x1002 }));
+        Assert.That(knights.All(a => a.Health == 48 && a.Palette == 0x88), Is.True);
         var others = game.Actors.Where(a => a.IsEnemy && a.Kind != ActorKind.Knight).ToArray();
         Assert.That(others, Has.Length.EqualTo(3));
 
@@ -3149,6 +3151,7 @@ public class GoldenAxeGameplayTests
         game.Tick(default);
         var guards = game.Actors.Where(a => a.Kind == ActorKind.Skeleton).ToArray();
         Assert.That(guards.Select(a => a.SpawnParameter), Is.EqualTo(new[] { 0, 0x1004, 0x1003 }));
+        Assert.That(guards.All(a => a.Health == 40), Is.True);
         Assert.That(game.Actors.Count(a => a.Kind == ActorKind.DeathAdder), Is.EqualTo(1));
         game.Actors.Remove(survivor);
         game.Tick(default);
@@ -3177,6 +3180,9 @@ public class GoldenAxeGameplayTests
         var longmoan = wave.Single(a => a.SpawnParameter == 0x1004);
         var heninger = wave.Single(a => a.Kind == ActorKind.Heninger);
         Assert.That(wave.Count(a => a.WaitingUnderMound), Is.EqualTo(3));
+        Assert.That(wave.Where(a => a.Kind == ActorKind.Skeleton).All(a => a.Palette == 0x71 && a.Health == 16), Is.True);
+        Assert.That(heninger.Health, Is.EqualTo(24));
+        Assert.That(longmoan.Health, Is.EqualTo(24));
 
         for (var tick = 2; tick <= 256; tick++)
         {
@@ -3254,7 +3260,7 @@ public class GoldenAxeGameplayTests
         Assert.That(skeleton.State, Is.EqualTo(FighterState.Idle));
         Assert.That(skeleton.Vulnerable, Is.True);
         Assert.That(skeleton.Animation.Address, Is.EqualTo(Moves.Skeleton.Idle));
-        Assert.That(skeleton.Palette, Is.EqualTo(0x6f));
+        Assert.That(skeleton.Palette, Is.EqualTo(0x71));
         Assert.That(game.OpenedSkeletonMounds, Does.Contain(mound));
         Assert.That(game.LandingDust.Count(p => p.Heavy && p.X == skeleton.X), Is.EqualTo(2));
         game.Actors.Remove(skeleton);
@@ -3354,6 +3360,36 @@ public class GoldenAxeGameplayTests
     }
 
     [Test]
+    public void FirstVillageStampWaitsForTheDragonRecordAheadOfIt()
+    {
+        var game = new Game(m_areas[1]);
+        AdvanceTo(game, 4784);
+        game.Tick(default);
+        Assert.That(game.Actors.Any(a => a.State == FighterState.Stamping), Is.False);
+
+        AdvanceTo(game, 4816);
+        game.Tick(default);
+        var dragon = game.Actors.Single(a => a.Kind == ActorKind.BlueDragon);
+        var soldier = game.Actors.Single(a => a.State == FighterState.Stamping);
+        Assert.That(dragon.Rider.Kind, Is.EqualTo(ActorKind.Amazon));
+        Assert.That(game.Actors.Single(a => a.Owner == soldier).Kind, Is.EqualTo(ActorKind.Villager));
+    }
+
+    [TestCase(2, 0x18b28, 8)]
+    [TestCase(2, 0x1c846, 8)]
+    [TestCase(2, 0x317b8, 8)]
+    [TestCase(2, 0x306aa, 8)]
+    [TestCase(2, 0x2c276, 16)]
+    [TestCase(4, 0x29364, 48)]
+    public void SoloFightersSpawnWithTheAuditedHealth(int area, int routine, int health)
+    {
+        var data = m_areas[area];
+        var game = new Game(data);
+        game.Spawn(data.Spawns.First(s => s.Routine == routine));
+        Assert.That(game.Actors.Single(a => a.IsEnemy).Health, Is.EqualTo(health));
+    }
+
+    [Test]
     public void ForestReinforcementsHoldUntilTheFirstFightersAreCleared()
     {
         var data = m_areas[0];
@@ -3390,15 +3426,19 @@ public class GoldenAxeGameplayTests
         game.Hero.Y = game.Ground(game.Hero.X, game.Hero.Z);
         game.Tick(default);
         var waveTick = game.TickCount;
-        const int firstDelay = 64, secondDelay = 512;
-        while (game.TickCount < waveTick + firstDelay)
+        var brothers = game.Actors.Where(a => a.Kind == ActorKind.BadBrother).ToArray();
+        Assert.That(brothers.Select(a => a.SpawnParameter), Is.EqualTo(new[] { 63, 511 }));
+        var first = brothers[0];
+        var second = brothers[1];
+        while (first.SpawnParameter > 0)
         {
             Assert.That(game.CanAdvance, Is.False);
             Assert.That(game.Progress, Is.EqualTo(4910));
-            Assert.That(game.Actors.Any(a => a.Kind == ActorKind.BadBrother), Is.False);
+            Assert.That(ArcadeRenderer.ActorFade(game, first), Is.Zero);
+            Assert.That(ArcadeRenderer.ActorFade(game, second), Is.Zero);
             game.Tick(default);
         }
-        var first = game.Actors.Single(a => a.Kind == ActorKind.BadBrother);
+        Assert.That(game.TickCount - waveTick, Is.EqualTo(63));
         Assert.That(first.State, Is.EqualTo(FighterState.Entering));
         Assert.That(first.Vulnerable, Is.False);
 
@@ -3411,15 +3451,14 @@ public class GoldenAxeGameplayTests
         // Defeating the first brother early must not unlock the scroll stop.
         first.SetState(FighterState.Gone);
         game.Hero.X = game.Progress + 180;
-        while (game.TickCount < waveTick + secondDelay - 1)
+        while (second.SpawnParameter > 0)
         {
-            game.Tick(default);
             Assert.That(game.CanAdvance, Is.False);
             Assert.That(game.Progress, Is.EqualTo(4910));
+            Assert.That(ArcadeRenderer.ActorFade(game, second), Is.Zero);
+            game.Tick(default);
         }
-        Assert.That(game.Actors.Any(a => a.Kind == ActorKind.BadBrother), Is.False);
-        game.Tick(default);
-        var second = game.Actors.Single(a => a.Kind == ActorKind.BadBrother);
+        Assert.That(game.TickCount - waveTick, Is.EqualTo(511));
         Assert.That(second.State, Is.EqualTo(FighterState.Entering));
         Assert.That(second.X, Is.EqualTo(5136));
     }

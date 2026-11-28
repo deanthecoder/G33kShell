@@ -313,7 +313,8 @@ internal sealed class ArcadeData
             SkyScrollX = sky["scrollX"].ToObject<int[]>();
         }
         HeightMap = Convert.FromBase64String((string)level["height"]);
-        Spawns = level["spawns"].Select(s => new SpawnDefinition((int)s[0], (int)s[1], (int)s[2], (int)s[3], (int)s[4])).OrderBy(s => s.Trigger).ToArray();
+        // The arcade consumes these in table order, even when a later record has a lower trigger.
+        Spawns = level["spawns"].Select(s => new SpawnDefinition((int)s[0], (int)s[1], (int)s[2], (int)s[3], (int)s[4])).ToArray();
         CampSpawns = level["camp"].Select(s => new SpawnDefinition((int)s[0], (int)s[1], (int)s[2], (int)s[3], (int)s[4])).ToArray();
         Stops = level["stops"].ToObject<int[]>();
         Parallax = level["parallax"].ToObject<double[][]>();
@@ -363,7 +364,7 @@ internal sealed class ArcadeData
         actorPalettes.Add(0x40); // GO! sword and lettering.
         actorPalettes.UnionWith(new[] { 0x4b, 0x4c, 0x4d, 0x4e }); // Dean-selected civilian palettes.
         actorPalettes.Add(0x42); // Injured villager: grey clothes and red wounds, matched to Dean's MAME image.
-        actorPalettes.Add(SkeletonEmergence.GroundPalette);
+        actorPalettes.UnionWith(new[] { SkeletonEmergence.GroundPalette, Game.EagleSkeletonPalette, Game.CastleKnightPalette });
         actorPalettes.Add(WeaponSwipe.SilverPalette);
         actorPalettes.Add(WeaponSwipe.GoldPalette);
         actorPalettes.Add(0x97); // MAME-confirmed warm stone for fallen humanoids.
