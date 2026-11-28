@@ -39,6 +39,11 @@ public sealed class GoldenAxeCaptureTests
         {
             var area = name switch { "story-map2" => 1, "story-map3" => 2, "story-map4" => 3, "skeleton-dust" or "eagle-sunset" or "eagle-clouds" => 3, "village-stamp" or "village-routing" or "village-opening" or "camp-thieves" or "turtle-surf" => 1, "turtle-eye" => 2, "bridge-barge" or "knight-door" or "brothers-door" => 2, "eagle-eye" or "castle-camera" or "castle-ending" or "victory-map" or "adder-entrance" or "adder-defeat" => 4, _ => 0 };
             var data = new ArcadeData(ArcadeData.AssetDirectory, area);
+            if (name == "character-select")
+            {
+                CaptureSelection(data, Path.Combine(output, name + ".bgra"));
+                continue;
+            }
             if (name == "title")
             {
                 CaptureTitle(data, Path.Combine(output, name + ".bgra"));
@@ -189,13 +194,41 @@ public sealed class GoldenAxeCaptureTests
         game.Hero.Facing = 1;
         boss.Health = 1;
         boss.Cooldown = 120;
-        var duration = DeathAdderDefeat.Duration + 208;
+        // Leave one guard on either side to show their knockdowns when the final blow lands.
+        game.Add(ActorKind.Skeleton, Moves.Skeleton, 0x6f, 40, boss.X - 104, boss.Z + 16);
+        game.Add(ActorKind.Skeleton, Moves.Skeleton, 0x70, 40, boss.X + 96, boss.Z + 16);
+        // Include the HUD fade and the start of the chains' descent.
+        var duration = DeathAdderDefeat.Duration + 208 + 3 * 60;
         return (game, duration, tick =>
         {
-            if (tick == duration - 10)
+            if (tick == duration - 60)
+            {
                 Assert.That(game.RescuingCaptives, Is.True);
+                Assert.That(game.HudOpacity, Is.Zero);
+            }
             return new GameInput(Attack: boss.Health > 0);
         });
+    }
+
+    private static void CaptureSelection(ArcadeData data, string path)
+    {
+        var selection = HeroSelection.Load(data, 0, demo: false);
+        Assert.That(selection, Is.Not.Null);
+        var screen = new PixelScreenData(ArcadeData.Width, ArcadeData.Height, selection.Palette);
+        var pixels = new int[screen.Pixels.Length];
+        using var output = File.Create(path);
+        for (int tick = 0; tick <= 272; tick++)
+        {
+            bool confirmed = selection.Tick(new GameInput(X: tick is 32 or 112 or 192 ? 1 : 0, AdvanceDialogue: tick == 272));
+            if (tick is 100 or 180 or 260)
+                Assert.That(selection.Hero, Is.EqualTo(tick == 100 ? 2 : tick == 180 ? 1 : 0));
+            Assert.That(confirmed, Is.EqualTo(tick == 272));
+            if (tick % 2 != 0)
+                continue;
+            selection.Draw(screen, selection.Palette);
+            screen.CopyToBgra(pixels);
+            output.Write(MemoryMarshal.AsBytes(pixels.AsSpan()));
+        }
     }
 
     private static void CaptureTitle(ArcadeData data, string path)
@@ -723,20 +756,33 @@ public sealed class GoldenAxeCaptureTests
         var game = new Game(data, random: new Random(0));
         var hero = game.Hero;
         hero.SetState(FighterState.Gone);
-        var mace = game.Add(ActorKind.Heninger, Moves.Heninger, 0x18, 24, game.Progress + 100, hero.Z);
-        var sword = game.Add(ActorKind.Skeleton, Moves.Skeleton, 0x6f, 24, game.Progress + 230, hero.Z);
-        return (game, 360, tick =>
+        (ActorKind Kind, Moves Moves, int Palette, int FirstAttack, int ReturnAttack)[] cast =
+        [
+            (ActorKind.Heninger, Moves.Heninger, 0x1b, 0, 1), (ActorKind.Longmoan, Moves.Longmoan, 0x78, 0, 2),
+            (ActorKind.Amazon, Moves.Amazon, 0x63, 0, 1), (ActorKind.Skeleton, Moves.Skeleton, 0x70, 2, 1),
+            (ActorKind.BadBrother, Moves.Brother, 0x38, 1, 2), (ActorKind.Knight, Moves.Knight, 0x88, 1, 0),
+            (ActorKind.DeathAdder, Moves.DeathAdder, 0x50, 0, 0), (ActorKind.Longmoan, Moves.StrongLongmoan, 0x7d, 0, 2)
+        ];
+        var pair = new Fighter[2];
+        const int beat = 78;
+        return (game, cast.Length * beat, tick =>
         {
-            game.Actors.RemoveAll(a => a != hero && a != mace && a != sword);
-            foreach (var actor in new[] { mace, sword })
+            if (tick % beat == 0)
             {
-                actor.Cooldown = 10000;
-                if (tick % 60 == 0)
+                int first = tick / (2 * beat) * 2;
+                bool returning = tick / beat % 2 != 0;
+                for (int i = 0; i < pair.Length; i++)
                 {
-                    actor.Facing = tick < 180 ? 1 : -1;
-                    actor.SetState(FighterState.Attacking, actor.Moves.Attacks[tick / 60 % 3], attack: true);
+                    var part = cast[first + i];
+                    if (!returning)
+                        pair[i] = game.Add(part.Kind, part.Moves, part.Palette, 32, game.Progress + 88 + i * 138, hero.Z);
+                    var actor = pair[i];
+                    actor.Cooldown = 10000;
+                    actor.Facing = (i == 0) != returning ? 1 : -1;
+                    actor.SetState(FighterState.Attacking, part.Moves.Attacks[returning ? part.ReturnAttack : part.FirstAttack], attack: true);
                 }
             }
+            game.Actors.RemoveAll(a => a != hero && a != pair[0] && a != pair[1]);
             return default;
         });
     }
