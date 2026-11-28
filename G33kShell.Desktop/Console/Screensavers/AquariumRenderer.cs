@@ -71,7 +71,7 @@ internal sealed class AquariumRenderer
                 var darkest = 31;
                 var lightest = 1;
                 foreach (var shade in pixels)
-                    if (shade > 0) { darkest = Math.Min(darkest, (int)shade); lightest = Math.Max(lightest, (int)shade); }
+                    if (shade > 0) { darkest = Math.Min(darkest, shade); lightest = Math.Max(lightest, shade); }
                 for (var pixel = 0; pixel < pixels.Length; pixel++)
                     if (pixels[pixel] > 0)
                         pixels[pixel] = (byte)(5 + (pixels[pixel] - darkest) * 26 / Math.Max(1, lightest - darkest));
