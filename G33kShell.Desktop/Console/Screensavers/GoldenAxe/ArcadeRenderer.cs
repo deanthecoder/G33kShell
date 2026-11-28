@@ -50,7 +50,7 @@ internal sealed class ArcadeRenderer
 
     internal Action<string> ProfileStage { get; set; }
 
-    private enum EllipseEffect { Fire, Smoke, Magic, Dust }
+    private enum EllipseEffect { Fire, Smoke, Magic, Dust, Shadow }
     private readonly record struct MagicVisual(int[] Effect, byte Opacity, byte GapOpacity)
     {
         public byte SpriteOpacity => (byte)(Opacity * GapOpacity / 255);
@@ -173,6 +173,14 @@ internal sealed class ArcadeRenderer
                 DrawCampfireShadows(screen, game);
         }
         ProfileStage?.Invoke("atmosphere and shadows");
+        if (game.Camp is { } camp)
+        {
+            var frog = camp.FrogPose();
+            var feet = game.ProjectView(frog.X, frog.Z, game.Ground(frog.X, frog.Z));
+            if (effects)
+                DrawSoftEllipse(screen, feet.X, feet.Y, 6, 2, (100 - 4 * frog.Height) * effectOpacity / 255.0, EllipseEffect.Shadow);
+            Sprite(screen, frog.Frame, 0x6d, feet.X, feet.Y - frog.Height, frog.Flip);
+        }
         foreach (var mound in game.SkeletonMounds)
         {
             var point = game.ProjectView(mound.X, mound.Z, game.Ground(mound.X, mound.Z));
@@ -1041,6 +1049,9 @@ internal sealed class ArcadeRenderer
                         screen.SmokePixel(offset, opacity, soot);
                         break;
                     case EllipseEffect.Magic:
+                    case EllipseEffect.Shadow:
+                        screen.BlendBlackPixel(offset, opacity);
+                        break;
                         if (opacity > magicLight[offset])
                             magicLight[offset] = opacity;
                         break;

@@ -23,6 +23,7 @@ internal sealed class CampRound
     private readonly Game m_game;
     private readonly ArcadeData m_data;
     private readonly int m_startingPotions;
+    private readonly (double X, double Z) m_frogOrigin;
     private int m_wakeTick;
     private int? m_clearedAt;
     public int Ticks { get; private set; }
@@ -47,6 +48,11 @@ internal sealed class CampRound
         hero.Z = game.FindFloor(hero.X, spot.Z - 24, keepVisible: true);
         DepthOffset = (int)hero.Z - spot.Z;
         hero.Y = game.Ground(hero.X, hero.Z);
+        // Each camp has a different back edge. Keep the frog on the same floor as the sleeper.
+        var back = hero.Z;
+        while (back >= 3976 && game.Ground(hero.X, back - 8) == hero.Y)
+            back -= 8;
+        m_frogOrigin = (hero.X - 76, back + 10);
         hero.SetState(FighterState.Sleeping);
         hero.Animation.HoldFrame(game.Character.SleepFrame);
         var fireX = hero.X + 24;
@@ -58,6 +64,26 @@ internal sealed class CampRound
             var jar = game.Add(ActorKind.CampPotion, Moves.Thief, 0x4a, 1, hero.X - 28 + i * 12, hero.Z + 4);
             jar.Animation.Play(0x1870a);
         }
+    }
+
+    public (int Frame, double X, double Z, double Height, bool Flip) FrogPose()
+    {
+        // Three hops across the clearing, then retrace them, pausing on each landing.
+        ReadOnlySpan<int> stops = [0, 38, 94, 157, 94, 38, 0];
+        ReadOnlySpan<int> depths = [0, 4, 1, 7, 1, 4, 0];
+        ReadOnlySpan<int> landingTicks = [0, 78, 135, 231, 315, 376, 479];
+        var tick = Ticks % landingTicks[^1];
+        var hop = 0;
+        while (tick >= landingTicks[hop + 1])
+            hop++;
+        const int flightTicks = 28;
+        var t = Math.Max(0, tick - landingTicks[hop + 1] + flightTicks) / (double)flightTicks;
+        var dx = stops[hop + 1] - stops[hop];
+        var x = m_frogOrigin.X + stops[hop] + dx * t;
+        var z = m_frogOrigin.Z + depths[hop] + (depths[hop + 1] - depths[hop]) * t;
+        var height = 4 * t * (1 - t) * (8 + Math.Abs(dx) / 8.0);
+        var frame = t == 0 ? 588 : t < 0.32 ? 589 : t < 0.69 ? 590 : 591;
+        return (frame, x, z, height, dx < 0);
     }
 
     public void BeforeTick()
