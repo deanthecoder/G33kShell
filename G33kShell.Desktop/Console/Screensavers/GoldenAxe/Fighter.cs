@@ -25,6 +25,7 @@ internal sealed class Fighter
     public Moves Moves { get; set; }
     public Animation Animation { get; }
     public double X, Z, Y, Vx, Vy;
+    public ArcadeSound? PendingVillagerCry;
     public double VillagerSpeed = 1.8;
     public double? VillagerTargetZ;
     public double ThiefTargetX, ThiefTargetZ;
@@ -52,6 +53,7 @@ internal sealed class Fighter
     public bool IsEnemy => Kind is ActorKind.Heninger or ActorKind.Longmoan or ActorKind.BadBrother or ActorKind.Amazon or ActorKind.Knight or ActorKind.Skeleton or ActorKind.DeathAdder;
     public bool IsGone => State is FighterState.Gone or FighterState.Petrified;
     public bool Vulnerable => Kind is not (ActorKind.Flame or ActorKind.Fireball or ActorKind.Lightning or ActorKind.LightningCharge or ActorKind.Campfire or ActorKind.CampPotion or ActorKind.Food or ActorKind.Potion) && Health > 0 && Invulnerable == 0 && Mount == null && State is not (FighterState.Emerging or FighterState.Entering or FighterState.Sleeping or FighterState.Collapsing or FighterState.Flying or FighterState.Down or FighterState.GettingUp or FighterState.Dying or FighterState.Held or FighterState.Respawning or FighterState.Gone or FighterState.Magic);
+    public int HurtDuration => Moves.FollowUpHurt != 0 ? 82 : 18;
     public bool IsFree => State is FighterState.Idle or FighterState.Walking;
 
     public Fighter(int id, ArcadeData data, ActorKind kind, Moves moves, int palette, int health)

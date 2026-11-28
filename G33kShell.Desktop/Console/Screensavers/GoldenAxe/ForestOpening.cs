@@ -64,7 +64,18 @@ internal sealed class ForestOpening
         else if (time == 0)
             m_soldier.Animation.Play(0xa280, attack: true);
         else if (time < 55)
-            m_soldier.Animation.Tick();
+        {
+            var attack = m_soldier.Animation;
+            // Set-6 table 0xa274 cues the sound on the last tick of each marked pose.
+            if (attack.StepTicks + 1 == attack.Current.Duration)
+            {
+                if (attack.Index is 1 or 7)
+                    game.EmitSound(ArcadeSound.AttackGrunt, m_soldier);
+                else if (attack.Index is 3 or 9)
+                    game.EmitSound(ArcadeSound.SoldierRecoil, m_villager);
+            }
+            attack.Tick();
+        }
         else
         {
             m_soldier.Facing = 1;

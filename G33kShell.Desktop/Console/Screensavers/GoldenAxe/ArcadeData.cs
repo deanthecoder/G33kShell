@@ -301,6 +301,7 @@ internal sealed class ArcadeData
         Animations = ReadScripts(sprites["anims"], steps => steps.Select(s =>
             new AnimationStep((int)s[0], Math.Max(1, (int)s[1]), (int)s[2], (int)s[3], (int)s[4], s[5].ToObject<int[]>())).ToArray());
         FixMaceSwingPoses();
+        LoadEnemySwipes(directory);
         Attacks = ReadScripts(sprites["attacks"], value => value.ToObject<int[]>());
         Riders = ReadScripts(sprites["riders"], value => value.ToObject<int[][]>());
         SpriteColors = sprites["palettes"].Select(p => Enumerable.Range(0, 16).Select(i => Hex(p.ToString().Substring(i * 6, 6))).ToArray()).ToArray();
@@ -374,7 +375,8 @@ internal sealed class ArcadeData
         if (AreaIndex == 2)
         {
             actorPalettes.Add(SceneryEyes.TurtlePalette);
-            actorPalettes.Add(Game.StageFiveDoorPalette);
+            foreach (var door in Spawns.Where(s => s.Routine is 0x282ec or 0x2a358))
+                actorPalettes.Add(Game.DoorPalette(door.X));
         }
         if (AreaIndex == 4)
         {
@@ -495,6 +497,22 @@ internal sealed class ArcadeData
             // The idle pose interrupts Longmoan's wind-up for two ticks.
             HoldPreviousPose(address, 1, 985, 1009);
             HoldPreviousPose(address, 9, 1011, 1012);
+        }
+    }
+
+    private void LoadEnemySwipes(string directory)
+    {
+        var path = Path.Combine(directory, "enemy-swipes.json");
+        if (!ArcadeJson.Exists(path))
+            return;
+        foreach (var script in ArcadeJson.Read<JObject>(path).Properties())
+        {
+            var steps = Animations[Hex(script.Name)];
+            foreach (var row in script.Value)
+            {
+                int index = (int)row[0];
+                steps[index] = steps[index] with { EnemySwipe = ((int)row[1], (int)row[2] != 0, (int)row[3], (int)row[4]) };
+            }
         }
     }
 

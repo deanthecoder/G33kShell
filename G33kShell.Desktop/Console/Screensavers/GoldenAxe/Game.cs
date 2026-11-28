@@ -22,6 +22,9 @@ namespace G33kShell.Desktop.Console.Screensavers.GoldenAxe;
 /// </remarks>
 internal sealed class Game
 {
+    internal const int HealthSlots = 4;
+    internal const int HealthPerSlot = 16;
+    internal const int MaxHeroHealth = HealthSlots * HealthPerSlot;
     internal const int FireballImpactTicks = 14;
     internal const int FlameFadeTicks = 12;
     internal const int HeroFadeTicks = 18;
@@ -31,7 +34,8 @@ internal sealed class Game
     internal const int ClayLongmoanPalette = 0x7d;
     internal const int EagleSkeletonPalette = 0x71;
     internal const int CastleKnightPalette = 0x88;
-    internal const int StageFiveDoorPalette = 0x68;
+    // Set 6 routine 0x2821c uses the same doors for both entrances and changes bank at world X 0x1500.
+    internal static int DoorPalette(int x) => x < 0x1500 ? 0x68 : 0x6a;
     internal const int StageFiveDoorAjarFrame = 770;
     internal const int StageFiveDoorOpenFrame = 771;
     internal const int StageFiveDoorOpeningTicks = 8;
@@ -51,7 +55,6 @@ internal sealed class Game
     internal const int HeroBargeDistance = HeroBargeTravelTicks * BargeSpeed;
     private const int KnockdownTicks = 36;
     private const int EnemyKnockdownVariation = 2;
-    private const int ArcadeLightHitTicks = 81;
     internal readonly record struct DustPuff(double X, double Z, double Y, double Spread, int Tick, bool Heavy, bool Running = false);
     internal readonly record struct LightningMark(double X, double Z, double Y, int Facing, int Tick);
 
@@ -76,6 +79,12 @@ internal sealed class Game
     private int? m_forestPaletteStartTick;
     private int? m_eagleSunsetStartTick;
     private bool m_deathAdderEntered;
+    private int? m_bossMusicFadeStart;
+    private (int Tick, ArcadeSound Sound)[] m_spellSounds;
+    private int m_nextSpellSound;
+
+    // The arcade lowers its volume register from 0x40 past 0x20, one step every four frames.
+    internal bool BossMusicReady => m_bossMusicFadeStart is { } start && TickCount - start >= 132;
     private Fighter m_meleeLeft;
     private Fighter m_meleeRight;
     private int? m_openingFinishedTick;
@@ -113,6 +122,7 @@ internal sealed class Game
     public int TickCount { get; private set; }
     public bool RescuingCaptives => Complete && AreaIndex == ArcadeData.AreaCount - 1 && !IsCamp;
     public int EndStateTicks { get; private set; }
+    internal int? DeathAdderAxeLaunchTick { get; private set; }
     public int? SurfAge => !IsCamp && m_surfStartTick is { } start ? TickCount - start : null;
     public int ForestPaletteAge => TickCount - (m_forestPaletteStartTick ?? TickCount);
     public int EagleSunsetAge => TickCount - (m_eagleSunsetStartTick ?? TickCount);
@@ -131,6 +141,17 @@ internal sealed class Game
     public bool IsCamp => Camp != null;
     internal int BottomFeetLimit => IsCamp ? 196 : ArcadeData.Height - 2;
     public bool GameOver { get; private set; }
+    internal Action<ArcadeSound, float> PlaySound { get; set; }
+
+    internal void EmitSound(ArcadeSound sound, Fighter source = null)
+    {
+        if (PlaySound == null)
+            return;
+        var x = source == null ? ArcadeData.Width / 2 : ProjectView(source.X, source.Z, source.Y).X;
+        // Keep both channels audible even for an impact at the very edge.
+        var pan = 0.5f + 0.18f * (float)Math.Clamp(x / (ArcadeData.Width / 2) - 1, -1, 1);
+        PlaySound(sound, pan);
+    }
     public int MagicTick { get; private set; } = -1;
     public int MagicLevel { get; private set; }
     public int MagicDuration => Math.Max(60, ActiveMagicEffects.Length);
@@ -139,6 +160,7 @@ internal sealed class Game
         (Character.MagicKey == "gilius" ? LightningCage.SampleTick(this) >= 66 : MagicTick >= m_magicPeak);
     public int[][][] ActiveMagicEffects { get; private set; } = [];
     private bool FinalWaveSpawned => m_stopIndex == m_data.Stops.Length - 1 && m_spawnIndex == m_data.Spawns.Length;
+    public bool GoVisible { get; private set; }
     public bool CanAdvance => !IsCamp && !Complete && !GameOver && Hero.Health > 0 && !FinalWaveSpawned && Progress < m_data.Stops[m_stopIndex] &&
         !Actors.Any(a => a.IsEnemy && !a.IsGone);
     public int BossPaletteTick { get; private set; } = -1;
@@ -155,7 +177,7 @@ internal sealed class Game
         Character = HeroDefinition.All[Math.Clamp(character, 0, 2)];
         CameraX = data.InitialCameraX;
         CameraY = m_data.CameraRange(CameraX, extendLower: false).Low;
-        Hero = Add(ActorKind.Hero, Character.Moves, Character.Palette, 48, 4096 - CameraX + 60, 4240);
+        Hero = Add(ActorKind.Hero, Character.Moves, Character.Palette, MaxHeroHealth, 4096 - CameraX + 60, 4240);
         Hero.Facing = 1;
         Hero.Z = FindFloor(Hero.X, Hero.Z, keepVisible: true);
         Hero.Y = Ground(Hero.X, Hero.Z);
@@ -189,6 +211,7 @@ internal sealed class Game
         Camp = new CampRound(this, m_data);
         Complete = false;
         TickCount = 0;
+        GoVisible = false;
         m_openingFinishedTick = null;
         EndStateTicks = 0;
         // The camp has its own clock; a previous respawn must not hide the sleeping hero.
@@ -276,8 +299,14 @@ internal sealed class Game
             m_forestPaletteStartTick ??= TickCount;
         if (AreaIndex == 3 && !IsCamp && Progress >= EagleSky.SunsetTrigger)
             m_eagleSunsetStartTick ??= TickCount;
+        if (!IsCamp && Progress >= 0x1400)
+            m_bossMusicFadeStart ??= TickCount;
         if (!IsCamp && Boss && BossPaletteTick < 0)
             BossPaletteTick = TickCount;
+        var showGo = Opening == null && MagicTick < 0 && TickCount % 60 < 30 && CanAdvance;
+        if (showGo && !GoVisible)
+            PlaySound?.Invoke(ArcadeSound.Go, 0.64f); // The GO arrow sits on the right of the HUD.
+        GoVisible = showGo;
         ViewCamera.Tick(this, m_data);
     }
 
@@ -331,6 +360,13 @@ internal sealed class Game
         if (MagicTick >= 0)
         {
             MagicTick++;
+            if (MagicTick == 31)
+                EmitSound(ArcadeSound.SpellCharge);
+            if (m_nextSpellSound < m_spellSounds.Length && MagicTick == m_spellSounds[m_nextSpellSound].Tick)
+            {
+                EmitSound(m_spellSounds[m_nextSpellSound].Sound);
+                m_nextSpellSound++;
+            }
             AddMagicSmoke();
             AddMagicGroundGlow();
             Hero.Animation.Tick();
@@ -344,6 +380,8 @@ internal sealed class Game
                 }
                 foreach (var enemy in Actors.Where(a => a.IsEnemy && a.State is not (FighterState.Emerging or FighterState.Entering) && a.Health > 0 && a.HeldBy == null && Project(a.X, a.Z, a.Y).X is >= -20 and <= 340).ToArray())
                 {
+                    if (enemy.Health == 0)
+                        continue; // A lethal hit on Death Adder can have dismissed the rest of this group.
                     Hit(Hero, enemy, new[] { 0, 4, 8, 16, 24, 32, 40 }[MagicLevel], true);
                     // Grounded victims crumple after the spell; airborne victims still fall naturally.
                     if (enemy.Y + 1 >= Ground(enemy.X, enemy.Z))
@@ -601,6 +639,7 @@ internal sealed class Game
                 var food = spawn.Routine == 0x17d00;
                 var direction = spawn.X < Progress + 160 ? 1 : -1;
                 var thief = Add(ActorKind.Thief, Moves.Thief, food ? 0x3c : 0x3d, 99, spawn.X, FindFloor(spawn.X + direction * 60, spawn.Z));
+                EmitSound(ArcadeSound.ThiefAppears, thief);
                 thief.FoodThief = food;
                 thief.Facing = direction;
                 thief.Items = Math.Max(1, spawn.Parameter >> 12);
@@ -628,6 +667,8 @@ internal sealed class Game
                     _ => 0x4d
                 };
                 var villager = Add(ActorKind.Villager, Moves.Thief, villagerPalette, 1, spawn.X, spawn.Z);
+                if (spawn.Routine == 0x99c0)
+                    EmitSound(ArcadeSound.VillageCry, villager);
                 // MAME traces match the civilian parameter's low byte in sixteenths of a pixel per tick.
                 if (spawn.Routine is 0x99c0 or 0x99c8 or 0x99da or 0x99ec or 0x99fe)
                 {
@@ -637,6 +678,12 @@ internal sealed class Game
                     if (AreaIndex == 1 && spawn.Trigger is 4120 or 4768)
                         villager.VillagerTargetZ = (spawn.Trigger == 4120 ? 4192 : 4320) + unchecked((sbyte)(spawn.Parameter >> 8));
                 }
+                villager.PendingVillagerCry = spawn.Routine switch
+                {
+                    0x9a5a => ArcadeSound.StampedVillagerCry,
+                    0x9a9a => ArcadeSound.SecondVillagerCry,
+                    _ => null
+                };
                 // Distinct extracted civilian run sequences; routine-to-variant mapping still needs MAME verification.
                 villager.Animation.Play(spawn.Routine switch
                 {
@@ -767,6 +814,8 @@ internal sealed class Game
         var screenX = Project(fireball.X, fireball.Z, fireball.Y).X;
         if (fireball.Connected || screenX < -16 || screenX > 336 || fireball.Age >= 120)
         {
+            if (fireball.Connected)
+                EmitSound(ArcadeSound.FireballImpact, fireball);
             fireball.SetState(FighterState.Dying, 0x32b90);
             fireball.Animation.Seek(1);
         }
@@ -864,6 +913,7 @@ internal sealed class Game
         const int hopTicks = 8;
         if (bolt.Age % hopTicks == 0)
         {
+            EmitSound(ArcadeSound.RockRise, bolt);
             m_lightningTrail.Add(new LightningMark(bolt.X, bolt.Z, bolt.Y, bolt.Facing, TickCount));
             var target = Hero.Mount ?? Hero;
             var hopsToTarget = Math.Max(1, Math.Ceiling(Math.Abs(target.X - bolt.X) / 16));
@@ -885,6 +935,7 @@ internal sealed class Game
         ResolveAttack(bolt);
         if (bolt.Connected)
         {
+            EmitSound(ArcadeSound.RockImpact, bolt);
             m_lightningTrail.Add(new LightningMark(bolt.X, bolt.Z, bolt.Y, bolt.Facing, TickCount));
             bolt.SetState(FighterState.Gone);
         }
@@ -1004,7 +1055,8 @@ internal sealed class Game
             FlankInput(actor, target, side, target.X + side * slotDistance) is { } flank)
             return flank;
 
-        actor.Facing = dx < 0 ? -1 : 1;
+        if (Math.Abs(dx) > 8)
+            actor.Facing = Math.Sign(dx);
         var attackRange = actor.Kind switch
         {
             ActorKind.RedDragon => 146,
@@ -1017,13 +1069,19 @@ internal sealed class Game
         var aligned = Math.Abs(dz) < 6 && Math.Abs(target.Y - actor.Y) <= 8;
         if (sameSide && Math.Abs(dx) <= attackRange && aligned &&
             actor.Cooldown == 0 && (TickCount & phaseMask) == (actor.Id & phaseMask))
+        {
+            if (dx != 0)
+                actor.Facing = Math.Sign(dx);
             return new GameInput(Attack: true);
+        }
 
         // Unassigned enemies approach with room for the pair in front.
         var reach = side == 0 ? slotDistance + 8 : Math.Min(slotDistance - 8, attackRange - 4);
         var x = Math.Abs(dx) > reach || side != 0 && !sameSide ? Math.Sign(dx + side * reach) : 0;
         var ahead = Ground(actor.X + x * 16, actor.Z + Math.Sign(dz) * 4);
-        if (ahead < actor.Y - 12 || ahead >= 5248 || Math.Abs(target.Y - actor.Y) > 24)
+        // Route around changes in the floor. A hero jumping on this same floor
+        // shouldn't send the attacker back to the centre of its navigation cell.
+        if (ahead < actor.Y - 12 || ahead >= 5248 || Math.Abs(Ground(target.X, target.Z) - actor.Y) > 24)
             return TerrainNavigator.Towards(this, actor, target.X + side * reach, target.Z);
         return new GameInput(x, Math.Abs(dz) > 2 ? Math.Sign(dz) : 0);
     }
@@ -1099,7 +1157,7 @@ internal sealed class Game
 
             var depth = laneZ - actor.Z;
             var moveX = Math.Abs(depth) < 4 ? side : 0;
-            if (moveX == 0)
+            if (moveX == 0 && Math.Abs(actor.X - target.X) > 8)
                 actor.Facing = actor.X < target.X ? 1 : -1;
             return new GameInput(moveX, Math.Abs(depth) > 1 ? Math.Sign(depth) : 0);
         }
@@ -1260,6 +1318,8 @@ internal sealed class Game
                     actor.SetState(FighterState.Idle, actor.Moves.Idle);
                 return;
             case FighterState.Emerging:
+                if (actor.StateTicks == 1)
+                    EmitSound(ArcadeSound.MoundBreak, actor);
                 if (actor.StateTicks is 8 or 24)
                     AddLandingDust(actor, heavy: true);
                 actor.Animation.Tick();
@@ -1282,7 +1342,7 @@ internal sealed class Game
                 return;
             case FighterState.Hurt:
                 actor.Animation.Tick();
-                if (actor.StateTicks >= (actor.Moves.FollowUpHurt != 0 ? ArcadeLightHitTicks + 1 : 18))
+                if (actor.StateTicks >= actor.HurtDuration)
                     actor.SetState(FighterState.Idle, actor.Moves.Idle);
                 return;
             case FighterState.Collapsing:
@@ -1344,7 +1404,12 @@ internal sealed class Game
                 return;
             case FighterState.StruckByOwnAxe:
                 if (actor.StateTicks == DeathAdderDefeat.ImpactTick)
+                {
                     actor.Animation.Play(DeathAdderDefeat.EmbeddedPose);
+                    EmitSound(ArcadeSound.BossDeath, actor);
+                }
+                else if (actor.StateTicks < DeathAdderDefeat.ImpactTick && actor.StateTicks % 24 == 0)
+                    EmitSound(ArcadeSound.AxeSpin, actor);
                 if (actor.StateTicks >= DeathAdderDefeat.Duration)
                     Petrify(actor);
                 return;
@@ -1361,7 +1426,7 @@ internal sealed class Game
                         return;
                     }
                     Lives--;
-                    actor.Health = 48;
+                    actor.Health = MaxHeroHealth;
                     Potions = 1;
                     actor.Vx = actor.Vy = 0;
                     actor.Facing = 1;
@@ -1374,6 +1439,8 @@ internal sealed class Game
                 }
                 return;
             case FighterState.Attacking:
+                if (actor == Hero && actor.Animation.Address == Character.Back && actor.Animation.Index == 1 && actor.Animation.StepTicks == 0)
+                    EmitSound(ArcadeSound.BackAttack, actor);
                 if (actor.Kind == ActorKind.DeathAdder && actor.Animation.Address == Moves.DeathAdderCast)
                 {
                     if (actor.Animation.Index == 0)
@@ -1401,6 +1468,7 @@ internal sealed class Game
                 if (actor.Kind == ActorKind.BlueDragon && actor.Animation.Current.Frame == 0x277 && !actor.FlameStarted)
                 {
                     actor.FlameStarted = true;
+                    EmitSound(ArcadeSound.DragonBreath, actor);
                     var flame = Add(ActorKind.Flame, Moves.BlueDragon, 0x45, 1, actor.X, actor.Z + 1);
                     flame.Owner = actor;
                     flame.Facing = actor.Facing;
@@ -1410,6 +1478,7 @@ internal sealed class Game
                 if (actor.Kind == ActorKind.RedDragon && actor.Animation.Current.Frame == 0x274 && !actor.FlameStarted)
                 {
                     actor.FlameStarted = true;
+                    EmitSound(ArcadeSound.Fire, actor);
                     var fireball = Add(ActorKind.Fireball, Moves.BlueDragon, 0x45, 1, actor.X + actor.Facing * 52, actor.Z);
                     fireball.Owner = actor.Rider;
                     fireball.Facing = actor.Facing;
@@ -1579,6 +1648,10 @@ internal sealed class Game
             }
             if (actor == Hero && TryGrab(actor))
                 return;
+            if (actor == Hero)
+                EmitSound(ArcadeSound.Swing, actor);
+            else if (actor.IsEnemy)
+                EmitSound(ArcadeSound.AttackGrunt, actor);
             actor.Connected = false;
             actor.FlameStarted = false;
             actor.SetState(FighterState.Attacking, actor.Moves.Attacks[actor.Combo % actor.Moves.Attacks.Length], true);
@@ -1588,6 +1661,8 @@ internal sealed class Game
         }
         if (input.Jump && actor.Moves.Jump != 0)
         {
+            if (actor == Hero)
+                EmitSound(ArcadeSound.Jump, actor);
             if (actor == Hero && input.Run && input.X != 0)
                 actor.Vx = Math.Sign(input.X) * 3;
             actor.SetState(FighterState.Crouching, actor.Moves.Jump);
@@ -1626,6 +1701,8 @@ internal sealed class Game
         }
         else if (actor.State != FighterState.Idle)
             actor.SetState(FighterState.Idle, actor.Moves.Idle);
+        else if (actor.IsEnemy && actor.Animation.Address == actor.Moves.Idle)
+            actor.Animation.Tick();
         var floor = Ground(actor.X, actor.Z);
         if (floor - actor.Y > 12)
         {
@@ -1665,6 +1742,9 @@ internal sealed class Game
         // The larger potion fan must not apply damage before the reconstructed spell appears.
         if (Character.MagicKey == "tyris" && potionCount >= 7)
             m_magicPeak = potionCount == 9 ? 106 : potionCount == 8 ? 54 : 48;
+        m_spellSounds = SpellSounds.For(Character.MagicKey, potionCount);
+        m_nextSpellSound = 0;
+        EmitSound(ArcadeSound.AttackGrunt, Hero);
         Hero.SetState(FighterState.Magic, Character.Magic);
         return true;
     }
@@ -1896,7 +1976,8 @@ internal sealed class Game
         var attack = m_data.Attacks[actor.Animation.Address];
         if (actor.Animation.Index == attack[2] && actor.Struck.Add(victim.Id))
         {
-            victim.Health = Math.Max(0, victim.Health - attack[1]);
+            Damage(victim, attack[1]);
+            EmitSound(ArcadeSound.SoldierHeavyRecoil, victim);
             victim.Flash = 3;
             actor.Knees++;
         }
@@ -1939,12 +2020,14 @@ internal sealed class Game
             victim.X = actor.X + actor.Facing * 12;
             victim.Y = actor.Y - 48;
             victim.Facing = -actor.Facing;
-            victim.Health = Math.Max(0, victim.Health - m_data.Attacks[Character.Throw][1]);
+            Damage(victim, m_data.Attacks[Character.Throw][1]);
             victim.Vx = actor.Facing * 3;
             victim.Vy = -2;
             victim.Hits = 0;
             victim.SetState(FighterState.Flying, victim.Moves.Fly);
             victim.Animation.Seek(4);
+            if (victim.Health == 0)
+                EmitSound(DeathVoice(victim), victim);
             Throws++;
         }
         if (finished)
@@ -1967,12 +2050,14 @@ internal sealed class Game
     {
         if (Ground(actor.X, actor.Z) < 5248 || Project(actor.X, actor.Z, actor.Y).Y <= ArcadeData.Height + 40)
             return false;
-        actor.Health = 0;
+        if (actor == Hero || actor.Rider == Hero)
+            EmitSound(ArcadeSound.PitScream, actor);
+        Damage(actor, actor.Health);
         if (actor.Rider is { } rider)
         {
             actor.Rider = null;
             rider.Mount = null;
-            rider.Health = 0;
+            Damage(rider, rider.Health);
             actor.SetState(FighterState.Gone);
             Die(rider);
         }
@@ -2044,17 +2129,28 @@ internal sealed class Game
                 body = m_data.Animations[target.Moves.Idle][0];
             if (!AttackOverlapsBody(actor, step, attack, target, body))
                 continue;
+            if (actor.Kind == ActorKind.BadBrother && actor.State == FighterState.Attacking && !actor.Connected)
+                EmitSound(ArcadeSound.Hammer, target);
             actor.Struck.Add(target.Id);
             actor.Connected = true;
-            Hit(actor, target, attack[1], attack[0] >= 5);
+            Hit(actor, target, attack[1], attack[0] >= 5, attack[0]);
         }
     }
 
-    private static bool AttackOverlapsBody(Fighter actor, AnimationStep step, int[] attack, Fighter target, AnimationStep body)
+    internal bool CanReachWithNextSwing(Fighter target)
     {
-        var origin = actor.X + step.Dx * actor.Facing;
-        var left = origin + (actor.Facing > 0 ? attack[3] : -attack[4]);
-        var right = origin + (actor.Facing > 0 ? attack[4] : -attack[3]);
+        var script = Hero.Moves.Attacks[Hero.Combo % Hero.Moves.Attacks.Length];
+        var attack = m_data.Attacks[script];
+        var facing = target.X >= Hero.X ? 1 : -1;
+        return AttackOverlapsBody(Hero, m_data.Animations[script][attack[2]], attack, target, target.Animation.Current, facing);
+    }
+
+    private static bool AttackOverlapsBody(Fighter actor, AnimationStep step, int[] attack, Fighter target, AnimationStep body, int? attackFacing = null)
+    {
+        var facing = attackFacing ?? actor.Facing;
+        var origin = actor.X + step.Dx * facing;
+        var left = origin + (facing > 0 ? attack[3] : -attack[4]);
+        var right = origin + (facing > 0 ? attack[4] : -attack[3]);
         var bx = target.X + body.Dx * target.Facing;
         var bl = bx + (target.Facing > 0 ? body.Body[0] : -body.Body[1]);
         var br = bx + (target.Facing > 0 ? body.Body[1] : -body.Body[0]);
@@ -2062,7 +2158,7 @@ internal sealed class Game
             target.Y + body.Dy + body.Body[2] <= actor.Y + step.Dy + attack[6];
     }
 
-    private void Hit(Fighter source, Fighter target, int damage, bool knock)
+    private void Hit(Fighter source, Fighter target, int damage, bool knock, int reaction = 0)
     {
         if (target.Mount != null)
             target = target.Mount;
@@ -2084,6 +2180,8 @@ internal sealed class Game
             if (target.Items <= 0 || target.State == FighterState.Hurt)
                 return;
             target.Items--;
+            EmitSound(ArcadeSound.ThiefHurt, target);
+            EmitSound(ArcadeSound.ItemDrop, target);
             var potion = Add(target.FoodThief ? ActorKind.Food : ActorKind.Potion, Moves.Thief, target.FoodThief ? 0x7f : 0x4a, 1,
                 Math.Clamp(target.X, Progress + 16, Progress + 296), target.Z);
             potion.Animation.Play(target.FoodThief ? 0x18722 : 0x1870a);
@@ -2094,7 +2192,22 @@ internal sealed class Game
             return;
         }
         ReleaseGrab(target);
-        target.Health = Math.Max(0, target.Health - damage);
+        Damage(target, damage);
+        if (target.Kind == ActorKind.Skeleton && (reaction is 1 or 2 || knock || target.Health == 0 || target.Hits >= 2))
+            EmitSound(ArcadeSound.SkeletonHit, target);
+        else if (target == Hero && reaction == 12 && target.Y >= Ground(target.X, target.Z))
+            EmitSound(ArcadeSound.CrushingBlow, target);
+        else if (target.Health > 0)
+            EmitSound(target == Hero && reaction is 3 or 4 ? ArcadeSound.SoldierHeavyRecoil : ArcadeSound.Hit, target);
+        if (target.Health == 0 && (target.Kind != ActorKind.DeathAdder || AreaIndex != 4))
+            EmitSound(DeathVoice(target), target);
+        if (target.Health > 0 && (target.Moves == Moves.Heninger || target.Moves == Moves.Longmoan || target.Moves == Moves.FastLongmoan))
+        {
+            if (reaction is 1 or 2 && !knock && target.Hits < 2)
+                EmitSound(ArcadeSound.SoldierRecoil, target);
+            else if (reaction is 3 or 4)
+                EmitSound(ArcadeSound.SoldierHeavyRecoil, target);
+        }
         target.Flash = 3;
         target.Hits++;
         target.HitTimer = 45;
@@ -2118,8 +2231,53 @@ internal sealed class Game
         }
     }
 
+    private void Damage(Fighter target, int damage)
+    {
+        var wasAlive = target.Health > 0;
+        target.Health = Math.Max(0, target.Health - damage);
+        if (!wasAlive || target.Health > 0 || target.Kind != ActorKind.DeathAdder || AreaIndex != ArcadeData.AreaCount - 1)
+            return;
+
+        // End the fight on the arcade's lethal hit, using normal knockdowns for the guards.
+        foreach (var guard in Actors.Where(a => a != target && a.IsEnemy && !a.IsGone && a.Health > 0))
+        {
+            if (guard.WaitingUnderMound)
+            {
+                guard.Health = 0;
+                guard.SetState(FighterState.Gone);
+                continue;
+            }
+            if (guard.State is FighterState.Flying or FighterState.Collapsing or FighterState.Down)
+            {
+                guard.Health = 0;
+                EmitSound(DeathVoice(guard), guard);
+                continue;
+            }
+            if (guard.HeldBy is { } holder)
+                ReleaseGrab(holder);
+            Hit(target, guard, guard.Health, knock: true);
+        }
+    }
+
+    private ArcadeSound DeathVoice(Fighter target) => target.Kind switch
+    {
+        ActorKind.Hero => Character.MagicKey switch
+        {
+            "tyris" => ArcadeSound.TyrisDeath,
+            "gilius" => ArcadeSound.GiliusDeath,
+            _ => ArcadeSound.AxDeath
+        },
+        ActorKind.Heninger => ArcadeSound.HeningerDeath,
+        ActorKind.Longmoan => ArcadeSound.LongmoanDeath,
+        ActorKind.Amazon => ArcadeSound.AmazonDeath,
+        ActorKind.Skeleton => ArcadeSound.SkeletonDeath,
+        _ => ArcadeSound.BossDeath
+    };
+
     private void LandKnockdown(Fighter actor)
     {
+        EmitSound(actor.Kind is ActorKind.BadBrother or ActorKind.Knight or ActorKind.DeathAdder
+            ? ArcadeSound.HeavyLand : ArcadeSound.Land, actor);
         if (actor.IsEnemy || actor.Kind == ActorKind.Hero)
         {
             if (actor.IsEnemy && actor.Health > 0)
@@ -2173,7 +2331,11 @@ internal sealed class Game
             {
                 actor.Flash = actor.Invulnerable = 0;
                 if (actor.Kind == ActorKind.DeathAdder && AreaIndex == ArcadeData.AreaCount - 1)
+                {
+                    DeathAdderAxeLaunchTick = TickCount;
                     actor.SetState(FighterState.StruckByOwnAxe, DeathAdderDefeat.FallenPose);
+                    EmitSound(ArcadeSound.AxeSpin, actor);
+                }
                 else
                     Petrify(actor);
             }
@@ -2377,7 +2539,7 @@ internal sealed class Game
             if (Hero.Health > 0 && Hero.State != FighterState.Sleeping && Math.Abs(actor.Y - Hero.Y) < 8 && Math.Abs(actor.X - Hero.X) < 16 && Math.Abs(actor.Z - Hero.Z) < 10)
             {
                 if (actor.Kind == ActorKind.Food)
-                    Hero.Health = Math.Min(48, Hero.Health + 16);
+                    Hero.Health = Math.Min(MaxHeroHealth, Hero.Health + HealthPerSlot);
                 else
                 {
                     var point = ProjectView(actor.X, actor.Z, actor.Y);
@@ -2385,9 +2547,15 @@ internal sealed class Game
                     m_potionPickups.Add(new PotionPickup(actor.X, actor.Z, actor.Y, point.X, point.Y, TickCount, slot));
                     Potions = Math.Min(Character.PotionCapacity, Potions + 1);
                 }
+                EmitSound(ArcadeSound.Pickup, actor);
                 FadePickup(actor);
             }
             return;
+        }
+        if (actor.PendingVillagerCry is { } cry && actor.X <= Progress + 0x120)
+        {
+            EmitSound(cry, actor);
+            actor.PendingVillagerCry = null;
         }
         if (actor.Kind == ActorKind.Villager && actor.Animation.Address == 0xa1ae)
         {
@@ -2426,6 +2594,9 @@ internal sealed class Game
         }
         if (actor.Kind == ActorKind.Thief)
         {
+            if (actor.Entered && actor.Items > 0 && actor.State == FighterState.Walking &&
+                (actor.Age + actor.Id * 31) % 900 == 0)
+                EmitSound(ArcadeSound.ThiefGiggle, actor);
             if (actor.Items == 0 && actor.State != FighterState.Fleeing)
             {
                 actor.Facing = Project(actor.X, actor.Z, actor.Y).X < 160 ? -1 : 1;
@@ -2451,6 +2622,7 @@ internal sealed class Game
                 Move(actor, Math.Sign(dx) * Math.Min(1.5, Math.Abs(dx)), Math.Sign(dz) * Math.Min(1, Math.Abs(dz)));
                 if (Math.Abs(dx) < 4 && Math.Abs(dz) < 4)
                 {
+                    EmitSound(ArcadeSound.Pickup, actor);
                     FadePickup(jar);
                     Potions = Math.Max(0, Potions - 1);
                     actor.Items++;

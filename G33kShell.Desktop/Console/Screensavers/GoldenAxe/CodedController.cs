@@ -23,16 +23,20 @@ internal sealed class CodedController(bool usePlunges = true)
 {
     private Fighter m_escapingHero;
     private double m_escapeZ;
+    private int m_escapeX;
     private Game m_magicGame;
     private int? m_magicWaitTick;
     private Fighter m_lightningJumpHero;
     private (Fighter Hero, Fighter Target, int StartTick) m_edgeWait;
     private Fighter m_plungeTarget;
+    private Fighter m_damageHero;
+    private int m_lastHealth, m_recentDamage, m_lastDamageTick;
 
     public GameInput Read(Game game)
     {
         var hero = game.Hero.Mount ?? game.Hero;
-        var needsFood = game.Hero.Health < 48;
+        TrackDamage(game);
+        var needsFood = game.Hero.Health < Game.MaxHeroHealth;
         var needsMagic = game.Potions < game.Character.PotionCapacity;
         if (!game.IsCamp && game.Boss && !game.Actors.Any(a => a.IsEnemy && a.Health > 0))
             return default;
@@ -52,6 +56,9 @@ internal sealed class CodedController(bool usePlunges = true)
             .Where(a => !game.IsCamp || game.Project(a.X, a.Z, a.Y).X is >= 24 and <= 296)
             .Where(a => !game.IsCamp || a.Kind != ActorKind.Thief || (a.FoodThief ? needsFood : needsMagic))
             .OrderBy(a => needsFood && a.FoodThief ? 0 : 1)
+            // A grapple with a guard leaves the hero exposed to Death Adder's longer axe swing.
+            .ThenByDescending(a => a.Kind == ActorKind.DeathAdder && Math.Abs(a.X - hero.X) <= 64 &&
+                Math.Abs(a.Z - hero.Z) < 8 && Math.Abs(a.Y - hero.Y) < 8)
             .ThenBy(a => hasCloseThreat && !CloseThreat(a) ? 1 : 0)
             .ThenBy(a => Math.Abs(a.X - hero.X) + Math.Abs(a.Z - hero.Z) * 3).FirstOrDefault();
         if (hero.State == FighterState.Jumping)
@@ -62,7 +69,11 @@ internal sealed class CodedController(bool usePlunges = true)
                 var steer = plungeTarget.Vulnerable && Math.Abs(next - hero.X) > 2 ? Math.Sign(next - hero.X) : 0;
                 if (Math.Abs(game.Ground(hero.X + steer * 8, hero.Z) - game.Ground(hero.X, hero.Z)) > 8)
                     steer = 0;
-                return new GameInput(steer, Attack: true);
+                var depth = plungeTarget.Z - hero.Z;
+                var lane = Math.Abs(depth) > 2 ? Math.Sign(depth) : 0;
+                if (Math.Abs(game.Ground(hero.X, hero.Z + lane * 4) - game.Ground(hero.X, hero.Z)) > 8)
+                    lane = 0;
+                return new GameInput(steer, lane, Attack: true);
             }
             if (Math.Abs(hero.Vx) < 2 && game.Ground(hero.X + hero.Facing * 16, hero.Z) >= 5248)
                 return default;
@@ -75,13 +86,15 @@ internal sealed class CodedController(bool usePlunges = true)
         if (hero.IsFree && AvoidCrowd(game, hero) is { } escape)
             return escape;
         var item = game.Actors.Where(a => !a.IsGone && (a.Kind == ActorKind.Potion && needsMagic || a.Kind == ActorKind.Food && needsFood))
-            .Where(a => game.IsCamp || a.Kind == ActorKind.Food
+            .Where(a => game.IsCamp || a.Kind == ActorKind.Food || !game.CanAdvance
                 ? game.ProjectView(a.X, a.Z, a.Y).X is >= 12 and <= 305
                 : a.X >= game.Progress && Math.Abs(a.X - hero.X) < 100)
             .OrderBy(a => a.Kind == ActorKind.Food && needsFood ? 0 : 1)
             .ThenBy(a => Math.Abs(a.X - hero.X) + Math.Abs(a.Z - hero.Z) * 3).FirstOrDefault();
         if (needsFood && target?.FoodThief == true && item?.Kind == ActorKind.Potion)
             item = null;
+        if (item == null && !hasCloseThreat && ApproachLooseMount(game, hero) is { } mountInput)
+            return mountInput;
         var heroScreenX = game.ProjectView(hero.X, hero.Z, hero.Y).X;
         var targetScreenX = target == null ? 160 : game.ProjectView(target.X, target.Z, target.Y).X;
         var waitingForTarget = m_edgeWait.Hero == hero && m_edgeWait.Target == target;
@@ -111,6 +124,8 @@ internal sealed class CodedController(bool usePlunges = true)
             m_edgeWait = default;
         if (target == null && item == null && (game.IsCamp || !game.CanAdvance))
             return default;
+        if (item != null && ApproachDistantPickup(game, hero, item) is { } pickupInput)
+            return pickupInput;
         var tx = item?.X ?? target?.X ?? hero.X + 80;
         var tz = item?.Z ?? target?.Z ?? game.FindFloor(hero.X + 24, hero.Z);
         var dx = tx - hero.X;
@@ -126,16 +141,10 @@ internal sealed class CodedController(bool usePlunges = true)
         if (item == null && targetInShot && hero == game.Hero && Math.Abs(hero.Vx) >= 3 && Math.Abs(dx) < 62 && Math.Abs(dz) < 5 &&
             chargeEnd is >= 0 and <= 320)
             return new GameInput(Math.Sign(dx), Attack: true, Run: true);
-        if (usePlunges && !game.IsCamp && hero == game.Hero && hero.IsFree && item == null && targetInShot &&
-            target.IsEnemy && target.Mount == null && target.Health > 6 && Math.Abs(dx) is >= 44 and <= 60 &&
-            Math.Abs(dz) < 5 && Math.Abs(target.Y - hero.Y) <= 8 &&
-            Enumerable.Range(1, (int)Math.Ceiling(Math.Abs(dx) / 8)).All(step =>
-                Math.Abs(game.Ground(hero.X + Math.Sign(dx) * step * 8, hero.Z) - hero.Y) <= 8))
-        {
-            m_plungeTarget = target;
-            return new GameInput(Math.Sign(dx), Jump: true, Run: true);
-        }
-        if (item == null && target != null && Math.Abs(dx) < (hero.IsMount ? 28 : 12) && Math.Abs(dz) < 7)
+        if (hero == game.Hero && hero.IsFree && item == null && targetInShot &&
+            ApproachForRunningAttack(game, target, dx, dz, chargeEnd) is { } approach)
+            return approach;
+        if (item == null && target != null && Math.Abs(dx) < (hero.Kind is ActorKind.BlueDragon or ActorKind.RedDragon ? 48 : hero.IsMount ? 28 : 12) && Math.Abs(dz) < 7)
         {
             var retreat = dx == 0 ? (hero.X > game.Progress + 160 ? -1 : 1) : -Math.Sign(dx);
             var retreatFloor = game.Ground(hero.X + retreat * 16, hero.Z);
@@ -151,6 +160,9 @@ internal sealed class CodedController(bool usePlunges = true)
         {
             if (hero == game.Hero && dx * hero.Facing < -12 && targetInShot)
                 return new GameInput(Attack: true, Jump: true);
+            if (hero == game.Hero && hero.IsFree && target.IsEnemy && Math.Abs(dx) > 20 &&
+                !game.CanReachWithNextSwing(target) && Math.Abs(game.Ground(hero.X + Math.Sign(dx) * 8, hero.Z) - hero.Y) <= 8)
+                return new GameInput(Math.Sign(dx));
             return new GameInput(Math.Sign(dx), 0, Attack: true);
         }
         var x = Math.Abs(dx) > (item != null ? 3 : 32) ? Math.Sign(dx) : 0;
@@ -173,6 +185,93 @@ internal sealed class CodedController(bool usePlunges = true)
             game.ProjectView(target.X, target.Z, target.Y).X is >= 24 and <= 296 &&
             Math.Abs(game.Ground(hero.X + x * 32, hero.Z) - hero.Y) < 8;
         return new GameInput(x, z, Run: run);
+    }
+
+    private void TrackDamage(Game game)
+    {
+        if (game.IsCamp || m_damageHero != game.Hero || game.Hero.Health > m_lastHealth || game.TickCount - m_lastDamageTick > 180)
+            m_recentDamage = 0;
+        if (m_damageHero == game.Hero && game.Hero.Health < m_lastHealth)
+        {
+            m_recentDamage += m_lastHealth - game.Hero.Health;
+            m_lastDamageTick = game.TickCount;
+        }
+        m_damageHero = game.Hero;
+        m_lastHealth = game.Hero.Health;
+    }
+
+    private static GameInput? ApproachLooseMount(Game game, Fighter hero)
+    {
+        if (hero != game.Hero || !hero.IsFree || game.IsCamp || hero.MountCooldown != 0)
+            return null;
+        var beast = game.Actors.FirstOrDefault(a => a.IsMount && a.Rider == null && a.IsFree &&
+            Math.Abs(a.X - hero.X) < 56 && Math.Abs(a.Z - hero.Z) < 16 && Math.Abs(a.Y - hero.Y) < 8);
+        if (beast == null)
+            return null;
+        var x = Math.Abs(beast.X - hero.X) < 10 ? 0 : Math.Sign(beast.X - hero.X);
+        var z = Math.Abs(beast.Z - hero.Z) < 4 ? 0 : Math.Sign(beast.Z - hero.Z);
+        return Math.Abs(game.Ground(hero.X + x * 8, hero.Z + z * 2) - hero.Y) <= 8 ? new GameInput(x, z) : null;
+    }
+
+    private static GameInput? ApproachDistantPickup(Game game, Fighter hero, Fighter item)
+    {
+        if (hero != game.Hero || !hero.IsFree || game.IsCamp || game.CanAdvance || Math.Abs(item.X - hero.X) <= 48)
+            return null;
+        var direction = Math.Sign(item.X - hero.X);
+        var blocker = game.Actors.FirstOrDefault(a => a.IsEnemy && a.Health > 0 && a.IsFree &&
+            (a.X - hero.X) * direction is > 0 and < 56 && Math.Abs(a.Z - hero.Z) < 8);
+        if (blocker != null)
+        {
+            var side = hero.Z > blocker.Z ? 1 : -1;
+            return CanSidestep(game, hero, side, 12) ? new GameInput(Z: side) : null;
+        }
+        return Math.Abs(game.Ground(hero.X + direction * 16, hero.Z) - hero.Y) <= 8 ? new GameInput(direction, Run: true) : null;
+    }
+
+    private GameInput? ApproachForRunningAttack(Game game, Fighter target, double dx, double dz, double chargeEnd)
+    {
+        var hero = game.Hero;
+        // Start a running plunge from the next lane so the wind-up is outside weapon reach.
+        var heavy = target.Kind is ActorKind.Knight or ActorKind.BadBrother or ActorKind.DeathAdder;
+        if (usePlunges && heavy &&
+            target.Health > 6 && Math.Abs(dx) is >= 12 and <= 64 && Math.Abs(dz) < 8 &&
+            Math.Abs(target.Y - hero.Y) <= 8 && target.State != FighterState.Hurt)
+        {
+            var side = dz > 0 ? -1 : 1;
+            if (CanSidestep(game, hero, side, 10))
+                return new GameInput(Z: side);
+            if (CanSidestep(game, hero, -side, 10))
+                return new GameInput(Z: -side);
+        }
+        if ((heavy || target.Rider != null) &&
+            Math.Abs(dx) is >= 18 and <= 96 && Math.Abs(dz) < 5 && chargeEnd is >= 0 and <= 320 &&
+            HasFlatApproach(game, hero, Math.Sign(dx), 64))
+            return new GameInput(Math.Sign(dx), Run: true);
+        var straightPlunge = Math.Abs(dx) is >= 44 and <= 60 && Math.Abs(dz) < 5;
+        var diagonalPlunge = Math.Abs(dx) is >= 8 and <= 64 && Math.Abs(dz) is >= 8 and <= 22;
+        if (usePlunges && !game.IsCamp && target.IsEnemy && target.Mount == null && target.Health > 6 &&
+            (straightPlunge || diagonalPlunge) && Math.Abs(target.Y - hero.Y) <= 8 &&
+            HasFlatApproach(game, hero, Math.Sign(dx), Math.Abs(dx)))
+        {
+            m_plungeTarget = target;
+            return new GameInput(Math.Sign(dx), Jump: true, Run: true);
+        }
+        return null;
+    }
+
+    private static bool HasFlatApproach(Game game, Fighter hero, int direction, double distance)
+    {
+        for (var offset = 0; offset < distance; offset += 8)
+            if (Math.Abs(game.Ground(hero.X + direction * (offset + 8), hero.Z) - hero.Y) > 8)
+                return false;
+        return true;
+    }
+
+    private static bool CanSidestep(Game game, Fighter hero, int direction, int distance)
+    {
+        var z = hero.Z + direction * distance;
+        var ground = game.Ground(hero.X, z);
+        return Math.Abs(ground - hero.Y) <= 8 && game.ProjectView(hero.X, z, ground).Y is >= 16 and <= 208;
     }
 
     private static GameInput? BridgeCrossing(Game game, Fighter hero, double targetX)
@@ -225,15 +324,17 @@ internal sealed class CodedController(bool usePlunges = true)
         if (Math.Abs(hero.X - caster.X) < 112 && nextX >= game.Progress + 12 && nextX <= game.Progress + 305 &&
             Math.Abs(game.Ground(nextX, hero.Z) - hero.Y) <= 8)
             return new GameInput(X: direction);
-        return default(GameInput);
+        // Sidestepping a guard leaves the hero free to jump when the bolt arrives.
+        return AvoidCrowd(game, hero) ?? default(GameInput);
     }
 
-    private static bool ShouldCastEmergencyMagic(Game game, Fighter hero)
+    private bool ShouldCastEmergencyMagic(Game game, Fighter hero)
     {
         if (game.IsCamp || game.MagicTick >= 0 || game.Potions == 0 || !hero.IsFree || game.Hero.Health <= 0 || hero.Invulnerable > 12)
             return false;
 
         var imminentStrikes = 0;
+        var nearby = 0;
         var enemyOnLeft = false;
         var enemyOnRight = false;
         foreach (var enemy in game.Actors)
@@ -244,6 +345,7 @@ internal sealed class CodedController(bool usePlunges = true)
                 !game.CanHitWithMagic(enemy.Rider ?? enemy))
                 continue;
 
+            nearby++;
             enemyOnLeft |= dx < 0;
             enemyOnRight |= dx > 0;
             if (game.HasImminentStrikeAgainst(enemy, hero))
@@ -251,7 +353,8 @@ internal sealed class CodedController(bool usePlunges = true)
         }
 
         // An active hit chain means the hero is already taking damage in this exchange.
-        return imminentStrikes >= 2 || imminentStrikes == 1 && game.Hero.Hits > 0 && enemyOnLeft && enemyOnRight;
+        return m_recentDamage >= Game.HealthPerSlot && nearby > 0 && (nearby >= 2 || game.Hero.Health <= Game.HealthPerSlot) ||
+            imminentStrikes >= 2 || imminentStrikes == 1 && game.Hero.Hits > 0 && enemyOnLeft && enemyOnRight;
     }
 
     private bool ShouldCastMagic(Game game)
@@ -332,15 +435,27 @@ internal sealed class CodedController(bool usePlunges = true)
             return true;
         }
 
+        GameInput EscapeStep()
+        {
+            var z = Math.Sign(m_escapeZ - hero.Z);
+            // Cut across the nearer flank once clear of the attack lane. A pure depth
+            // dodge lets a pair keep the hero between them on every approach.
+            var x = Math.Abs(m_escapeZ - hero.Z) < 12 ? m_escapeX : 0;
+            var ground = game.Ground(hero.X + x * 6, hero.Z + z * 2);
+            return new GameInput(Math.Abs(ground - hero.Y) <= 8 ? x : 0, z);
+        }
+
         // Finish leaving the attack lane instead of changing targets halfway out.
         if (m_escapingHero == hero && Math.Abs(m_escapeZ - hero.Z) > 1 && ClearLane(m_escapeZ))
-            return new GameInput(Z: Math.Sign(m_escapeZ - hero.Z));
+            return EscapeStep();
         m_escapingHero = null;
         var threats = game.Actors.Where(a => (a.IsEnemy && a.Mount == null || a.Rider?.IsEnemy == true) && a.Health > 0 &&
             Math.Abs(a.X - hero.X) < 65 && Math.Abs(a.Z - hero.Z) < 8 && Math.Abs(a.Y - hero.Y) < 12 &&
-            a.State is FighterState.Idle or FighterState.Walking or FighterState.Attacking).ToArray();
+            (a.State is FighterState.Idle or FighterState.Walking or FighterState.Attacking ||
+             game.Hero.Health <= Game.MaxHeroHealth / 2 && a.State == FighterState.Hurt &&
+             a.HurtDuration - a.StateTicks <= 8)).ToArray();
         var sandwiched = threats.Any(a => a.X < hero.X) && threats.Any(a => a.X > hero.X);
-        if (!sandwiched && !threats.Any(a => (threats.Length >= 3 || a.Kind == ActorKind.DeathAdder) && game.HasImminentStrike(a)))
+        if (!sandwiched && !threats.Any(a => game.HasImminentStrike(a) && (hero.X - a.X) * a.Facing >= 0))
             return null;
         foreach (var direction in new[] { -1, 1 }.OrderBy(d => threats.Count(a => (a.Z - hero.Z) * d > 0)))
         {
@@ -348,6 +463,7 @@ internal sealed class CodedController(bool usePlunges = true)
             if (!ClearLane(targetZ))
                 continue;
             m_escapingHero = hero;
+            m_escapeX = sandwiched ? Math.Sign(threats.MinBy(a => Math.Abs(a.X - hero.X)).X - hero.X) : 0;
             m_escapeZ = targetZ;
             return new GameInput(Z: direction);
         }

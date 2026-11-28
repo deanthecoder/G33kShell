@@ -11,7 +11,7 @@
 namespace G33kShell.Desktop.Console.Screensavers.GoldenAxe;
 
 /// <summary>
-/// Selects the arcade's weapon trail for the hero's current attack pose.
+/// Selects the arcade's weapon trail for the current attack pose.
 /// </summary>
 internal static class WeaponSwipe
 {
@@ -20,11 +20,29 @@ internal static class WeaponSwipe
 
     public static (int Frame, int Palette, int Dx, int Dy, bool Flip)? Sample(Fighter actor)
     {
-        if (actor.Kind != ActorKind.Hero || actor.Mount != null ||
+        if (actor.Mount != null ||
             actor.State is not (FighterState.Attacking or FighterState.Jumping))
             return null;
 
         var animation = actor.Animation;
+        if (actor.Kind != ActorKind.Hero)
+        {
+            var pose = animation.Current;
+            if (!actor.IsEnemy || pose.EnemySwipe is not { } swipe)
+                return null;
+            // Set-6 routine 0xbebe attaches to the displayed body pose, then mirrors the local X offset.
+            int bank = actor.Kind switch
+            {
+                ActorKind.Heninger => 0x20,
+                ActorKind.Longmoan => 0x7e,
+                ActorKind.Amazon => 0x67,
+                ActorKind.Skeleton => 0x75,
+                ActorKind.Knight => 0x89,
+                _ => actor.Palette // Bad Brothers and Death Adder use their own bank.
+            };
+            return (swipe.Frame, bank, (pose.Dx + swipe.Dx) * actor.Facing, pose.Dy + swipe.Dy,
+                swipe.Flip ^ (actor.Facing < 0));
+        }
         // Offsets are from the actor's origin, including the body pose offset.
         // Back attacks reverse the hero's facing before playing their mirrored poses.
         var (frame, dx, dy) = (animation.Address, animation.Index) switch

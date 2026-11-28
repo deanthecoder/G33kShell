@@ -228,7 +228,7 @@ internal sealed class ArcadeRenderer
                     var door = game.ProjectView(entrance.X - 1, entrance.Z, game.Ground(entrance.X, entrance.Z));
                     var open = actor.StateTicks >= Game.StageFiveDoorOpeningTicks && actor.StateTicks < Game.DoorCloseStart;
                     Sprite(screen, open ? Game.StageFiveDoorOpenFrame : Game.StageFiveDoorAjarFrame,
-                        Game.StageFiveDoorPalette, door.X, door.Y + (open ? 2 : -3), false);
+                        Game.DoorPalette(entrance.X), door.X, door.Y + (open ? 2 : -3), false);
                 }
             }
             if (actor.Kind == ActorKind.DeathAdder && actor.State == FighterState.Entering)
@@ -263,12 +263,8 @@ internal sealed class ArcadeRenderer
                 ? (byte)(255 * Math.Clamp(1 - (game.TickCount - actor.PickupTick) / (double)Game.PickupFadeTicks, 0, 1))
                 : (byte)(255 - 18 * Math.Min(pulse, 12 - pulse));
             opacity = (byte)(opacity * actorFade);
-            if (WeaponSwipe.Sample(actor) is { } swipe)
-            {
-                screen.BeginTranslucentSprite((byte)((opacity + 1) / 2));
-                Sprite(screen, swipe.Frame, swipe.Palette, point.X + swipe.Dx, point.Y + swipe.Dy, swipe.Flip);
-                screen.EndTranslucentSprite();
-            }
+            if (actor.Kind == ActorKind.Hero)
+                DrawWeaponSwipe(screen, actor, point, opacity);
             var translucent = opacity < 255;
             if (translucent)
                 screen.BeginTranslucentSprite(opacity);
@@ -287,7 +283,7 @@ internal sealed class ArcadeRenderer
             {
                 // The gameplay clock stops at stage clear, but the bodies are still in view.
                 var stoneAge = game.TickCount - actor.PetrifiedTick + game.EndStateTicks;
-                var stoneOpacity = (byte)(255 * Math.Clamp(stoneAge / 120.0, 0, 1));
+                var stoneOpacity = (byte)(opacity * Math.Clamp(stoneAge / 120.0, 0, 1));
                 if (stoneOpacity > 0)
                 {
                     screen.BeginTranslucentSprite(stoneOpacity);
@@ -310,6 +306,9 @@ internal sealed class ArcadeRenderer
             }
             if (translucent)
                 screen.EndTranslucentSprite();
+            // The arcade submits the enemy's weapon sprite after its body.
+            if (actor.IsEnemy)
+                DrawWeaponSwipe(screen, actor, point, opacity);
             if (effects && game.MagicTick < 0 && actor.PickupTick < 0 && actor.Kind is ActorKind.Potion or ActorKind.CampPotion)
             {
                 var bottle = m_data.Frames[step.Frame];
@@ -377,7 +376,7 @@ internal sealed class ArcadeRenderer
         ProfileStage?.Invoke("HUD");
         if (effects && game.MagicTick < 0)
             PotionSparkles.DrawTrails(screen, game, m_lightBlue, m_data.White, effectOpacity);
-        if (game.Opening == null && game.CanAdvance && game.MagicTick < 0 && game.TickCount % 60 < 30)
+        if (game.GoVisible)
             DrawGoPrompt(screen);
         const int stageClearDelayTicks = 60;
         if (game.GameOver || game.Complete && !game.IsCamp && game.AreaIndex < ArcadeData.AreaCount - 1 &&
@@ -543,6 +542,11 @@ internal sealed class ArcadeRenderer
     {
         if (actor.WaitingUnderMound)
             return 0;
+        if (actor.IsEnemy && actor.Kind != ActorKind.DeathAdder && game.DeathAdderAxeLaunchTick is { } launch)
+        {
+            var t = Math.Clamp((game.TickCount - launch) / (double)DeathAdderDefeat.ImpactTick, 0, 1);
+            return 1 - t * t * (3 - 2 * t);
+        }
         if (actor.Kind == ActorKind.BodyPile)
             return 1 - Math.Clamp((actor.StateTicks - DeathAdderEntrance.WalkTick) / (double)DeathAdderEntrance.PileFadeTicks, 0, 1);
         if (actor.State == FighterState.Entering && actor.Kind == ActorKind.DeathAdder)
@@ -1045,13 +1049,13 @@ internal sealed class ArcadeRenderer
                 var offset = rowStart + x;
                 switch (effect)
                 {
+                    case EllipseEffect.Shadow:
+                        screen.BlendBlackPixel(offset, opacity);
+                        break;
                     case EllipseEffect.Smoke:
                         screen.SmokePixel(offset, opacity, soot);
                         break;
                     case EllipseEffect.Magic:
-                    case EllipseEffect.Shadow:
-                        screen.BlendBlackPixel(offset, opacity);
-                        break;
                         if (opacity > magicLight[offset])
                             magicLight[offset] = opacity;
                         break;
@@ -1417,6 +1421,15 @@ internal sealed class ArcadeRenderer
         actor.State != FighterState.Emerging &&
         (actor.IsEnemy || actor.IsMount || actor.Kind is ActorKind.Hero or ActorKind.Thief or ActorKind.Villager);
 
+    private void DrawWeaponSwipe(PixelScreenData screen, Fighter actor, (double X, double Y) point, byte opacity)
+    {
+        if (WeaponSwipe.Sample(actor) is not { } swipe)
+            return;
+        screen.BeginTranslucentSprite((byte)((opacity + 1) / 2));
+        Sprite(screen, swipe.Frame, swipe.Palette, point.X + swipe.Dx, point.Y + swipe.Dy, swipe.Flip);
+        screen.EndTranslucentSprite();
+    }
+
     private void DrawFeathers(PixelScreenData screen, Game game)
     {
         if (!EagleFeathers.IsVisible(game))
@@ -1511,11 +1524,11 @@ internal sealed class ArcadeRenderer
     {
         Text(screen, $"STAGE {m_data.StageNumber + (game.IsCamp ? 1 : 0)}", 16, 16, m_hudRed, m_yellow);
         DrawMagicMeter(screen, game);
-        for (var bar = 0; bar < 3; bar++)
+        for (var bar = 0; bar < Game.HealthSlots; bar++)
         {
-            var amount = Math.Clamp(game.Hero.Health - bar * 16, 0, 16);
-            var left = 56 + bar * 24;
-            var width = amount * 20 / 16;
+            var amount = Math.Clamp(game.Hero.Health - bar * Game.HealthPerSlot, 0, Game.HealthPerSlot);
+            var left = 128 - (Game.HealthSlots - bar) * 24;
+            var width = amount * 20 / Game.HealthPerSlot;
             Fill(screen, left, 204, 22, 8, m_data.Black);
             Fill(screen, left + 1, 204, 20, 1, m_slotRim);
             Fill(screen, left + 1, 205, 20, 6, m_slotWell);
@@ -1534,10 +1547,10 @@ internal sealed class ArcadeRenderer
 
         // A faint reflection over the side shade keeps the lower edge between indexed palette colours.
         screen.BeginTranslucentSprite((byte)(game.HudOpacity * 0.16));
-        for (var bar = 0; bar < 3; bar++)
+        for (var bar = 0; bar < Game.HealthSlots; bar++)
         {
-            var width = Math.Clamp(game.Hero.Health - bar * 16, 0, 16) * 20 / 16;
-            Fill(screen, 57 + bar * 24, 210, width, 1, m_blueLip);
+            var width = Math.Clamp(game.Hero.Health - bar * Game.HealthPerSlot, 0, Game.HealthPerSlot) * 20 / Game.HealthPerSlot;
+            Fill(screen, 129 - (Game.HealthSlots - bar) * 24, 210, width, 1, m_blueLip);
         }
         screen.EndTranslucentSprite();
     }

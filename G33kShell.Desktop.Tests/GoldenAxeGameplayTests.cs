@@ -33,6 +33,25 @@ public class GoldenAxeGameplayTests
     [OneTimeSetUp]
     public void LoadAreas() => m_areas = Enumerable.Range(0, ArcadeData.AreaCount).Select(i => new ArcadeData(ArcadeData.AssetDirectory, i)).ToArray();
 
+    [Test]
+    public void StationaryEnemiesReachTheirSecondArcadeIdlePose()
+    {
+        var game = new Game(m_areas[0]);
+        var hero = game.Hero;
+        hero.SetState(FighterState.Down);
+        var soldier = game.Add(ActorKind.Heninger, Moves.Heninger, 0x1b, 16, hero.X + 32, hero.Z);
+        var mace = game.Add(ActorKind.Longmoan, Moves.Longmoan, 0x79, 16, hero.X + 40, hero.Z);
+        var amazon = game.Add(ActorKind.Amazon, Moves.Amazon, 0x63, 16, hero.X + 48, hero.Z);
+        for (int tick = 1; tick <= 16; tick++)
+        {
+            game.Tick(default);
+            if (tick == 6)
+                Assert.That(amazon.Animation.Current.Frame, Is.EqualTo(763));
+        }
+        Assert.That(soldier.Animation.Current.Frame, Is.EqualTo(163));
+        Assert.That(mace.Animation.Current.Frame, Is.EqualTo(986));
+    }
+
     [TestCase(168)]
     [TestCase(176)]
     [TestCase(192)]
@@ -181,6 +200,24 @@ public class GoldenAxeGameplayTests
         game.Tick(input);
         Assert.That(game.Potions, Is.Zero);
         Assert.That(game.MagicTick, Is.GreaterThanOrEqualTo(0));
+    }
+
+    [TestCase(30, true)]
+    [TestCase(181, false)]
+    public void AutoplayUsesEmergencyMagicAfterTakingAHealthSlotOfDamage(int gapBetweenHits, bool shouldCast)
+    {
+        var game = new Game(m_areas[0]);
+        var hero = game.Hero;
+        var controller = new CodedController();
+        controller.Read(game);
+        hero.Health -= Game.HealthPerSlot / 2;
+        controller.Read(game);
+        for (var tick = 0; tick < gapBetweenHits; tick++)
+            game.Tick(default);
+        hero.Health -= Game.HealthPerSlot / 2;
+        game.Add(ActorKind.Skeleton, Moves.Skeleton, 0x6f, 16, hero.X + 28, hero.Z);
+        game.Add(ActorKind.Skeleton, Moves.Skeleton, 0x6f, 16, hero.X + 48, hero.Z + 4);
+        Assert.That(controller.Read(game).Magic, Is.EqualTo(shouldCast));
     }
 
     [TestCase(7, 660, 170)]
@@ -342,7 +379,7 @@ public class GoldenAxeGameplayTests
         for (var tick = 0; tick < Game.HeroFadeTicks; tick++)
             game.Tick(default);
         Assert.That(ArcadeRenderer.ActorFade(game, hero), Is.EqualTo(1));
-        Assert.That(hero.Health, Is.EqualTo(48));
+        Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth));
     }
 
     [TestCase(0, 4)]
@@ -516,6 +553,8 @@ public class GoldenAxeGameplayTests
     public void ForestOpeningPlaysBothStrikesBeforeReleasingControl(int character)
     {
         var game = new Game(m_areas[0], character, playOpening: true);
+        var sounds = new List<(int Tick, ArcadeSound Sound)>();
+        game.PlaySound = (sound, _) => sounds.Add((game.TickCount, sound));
         var villager = game.Actors.Single(a => a.Animation.Address == 0xa170);
         var soldier = game.Actors.Single(a => a.Animation.Address == 0xa228);
         void AdvanceTo(int tick)
@@ -541,6 +580,9 @@ public class GoldenAxeGameplayTests
         }
         Assert.That(villager.Animation.Current.Frame, Is.EqualTo(611));
         AdvanceTo(221);
+        Assert.That(sounds.Where(e => e.Sound is ArcadeSound.AttackGrunt or ArcadeSound.SoldierRecoil),
+            Is.EqualTo(new[] { (116, ArcadeSound.AttackGrunt), (124, ArcadeSound.SoldierRecoil),
+                (144, ArcadeSound.AttackGrunt), (152, ArcadeSound.SoldierRecoil) }));
         Assert.That(game.Opening, Is.Null);
         Assert.That(game.Potions, Is.EqualTo(1));
         Assert.That(game.Actors.Any(a => a.IsEnemy), Is.False);
@@ -909,11 +951,11 @@ public class GoldenAxeGameplayTests
         for (var tick = 1; tick < windupTicks; tick++)
         {
             game.Tick(default);
-            Assert.That(hero.Health, Is.EqualTo(48), $"The strike must not connect on wind-up tick {tick}.");
+            Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth), $"The strike must not connect on wind-up tick {tick}.");
         }
 
         game.Tick(default);
-        Assert.That(hero.Health, Is.EqualTo(48 - m_areas[0].Attacks[moves.Attacks[0]][1]));
+        Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth - m_areas[0].Attacks[moves.Attacks[0]][1]));
     }
 
     [TestCase(false)]
@@ -939,7 +981,7 @@ public class GoldenAxeGameplayTests
         }
 
         Assert.That(frames, Is.EqualTo(new[] { 124, 125, 126, 127, 125, 124 }));
-        Assert.That(hero.Health, Is.EqualTo(46));
+        Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth - 2));
     }
 
     [Test]
@@ -963,7 +1005,7 @@ public class GoldenAxeGameplayTests
         }
 
         Assert.That(frames, Is.EqualTo(new[] { 1009, 1010, 1011, 1012, 1010, 1009 }));
-        Assert.That(hero.Health, Is.EqualTo(46));
+        Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth - 2));
     }
 
     [TestCase(0)]
@@ -1001,6 +1043,21 @@ public class GoldenAxeGameplayTests
         Assert.That(enemy.Animation.Address == Moves.Heninger.Run, Is.EqualTo(charge));
     }
 
+    [TestCase(0)]
+    [TestCase(1)]
+    [TestCase(2)]
+    public void BackAttackPlaysOneSwingWithoutNeedingAHit(int hero)
+    {
+        var game = new Game(m_areas[0], hero);
+        var sounds = new System.Collections.Generic.List<ArcadeSound>();
+        game.PlaySound = (sound, _) => sounds.Add(sound);
+        game.Tick(new GameInput(Attack: true, Jump: true));
+        Assert.That(game.Hero.Animation.Address, Is.EqualTo(game.Character.Back));
+        while (game.Hero.State == FighterState.Attacking)
+            game.Tick(default);
+        Assert.That(sounds.Count(s => s == ArcadeSound.BackAttack), Is.EqualTo(1));
+    }
+
     [Test]
     public void KnightCanStartOverheadSwingTwoTicksAfterStandingAndHitOnTickFifteen()
     {
@@ -1009,6 +1066,8 @@ public class GoldenAxeGameplayTests
         var knight = game.Add(ActorKind.Knight, Moves.Knight, 0x86, 32, hero.X + 36, hero.Z);
         knight.SetState(FighterState.GettingUp, Moves.Knight.GetUp);
         knight.Cooldown = 0;
+        var sounds = new System.Collections.Generic.List<ArcadeSound>();
+        game.PlaySound = (sound, _) => sounds.Add(sound);
         // Align the end of recovery with this knight's four-frame decision phase.
         var ticksUntilStanding = 1 + ((knight.Id - game.TickCount - 3) & 3);
         knight.StateTicks = 24 - ticksUntilStanding;
@@ -1020,7 +1079,8 @@ public class GoldenAxeGameplayTests
             game.Tick(default);
             if (tick == 2)
                 Assert.That(knight.Animation.Address, Is.EqualTo(Moves.KnightOverheadSwing));
-            Assert.That(hero.Health, Is.EqualTo(tick < 15 ? 48 : 32), $"Tick {tick} after standing");
+            Assert.That(sounds.Contains(ArcadeSound.CrushingBlow), Is.EqualTo(tick == 15));
+            Assert.That(hero.Health, Is.EqualTo(tick < 15 ? Game.MaxHeroHealth : Game.MaxHeroHealth - 16), $"Tick {tick} after standing");
         }
     }
 
@@ -1059,9 +1119,9 @@ public class GoldenAxeGameplayTests
         for (var tick = 0; tick < 30 && enemy.State == FighterState.RunningToPosition; tick++)
             game.Tick(default);
         Assert.That((enemy.X, enemy.Animation.Address), Is.EqualTo((hero.X + 96, Moves.BrotherChargeImpact)));
-        for (var tick = 0; tick < 36 && hero.Health == 48; tick++)
+        for (var tick = 0; tick < 36 && hero.Health == Game.MaxHeroHealth; tick++)
             game.Tick(default);
-        Assert.That(hero.Health, Is.EqualTo(32));
+        Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth - 16));
     }
 
     [Test]
@@ -1076,7 +1136,7 @@ public class GoldenAxeGameplayTests
         var topSpeed = 0.0;
         var usedClosingAttack = false;
 
-        for (var tick = 0; tick < 130 && hero.Health == 48; tick++)
+        for (var tick = 0; tick < 130 && hero.Health == Game.MaxHeroHealth; tick++)
         {
             game.Tick(default);
             ran |= enemy.Animation.Address == moves.Run && Math.Abs(enemy.Vx) > 2;
@@ -1090,7 +1150,7 @@ public class GoldenAxeGameplayTests
         Assert.That(ran, Is.True);
         Assert.That(topSpeed, Is.EqualTo(4));
         Assert.That(usedClosingAttack, Is.True);
-        Assert.That(hero.Health, Is.EqualTo(44));
+        Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth - 4));
     }
 
     [TestCase(false)]
@@ -1164,7 +1224,7 @@ public class GoldenAxeGameplayTests
         }
 
         Assert.That(sidestep, Is.GreaterThanOrEqualTo(7));
-        Assert.That(hero.Health, Is.EqualTo(48));
+        Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth));
     }
 
     [Test]
@@ -1184,6 +1244,24 @@ public class GoldenAxeGameplayTests
         Assert.That(input, Is.EqualTo(new GameInput(Z: -1)));
     }
 
+    [TestCase(2, true)]
+    [TestCase(14, false)]
+    public void WoundedTyrisLeavesTheLaneBeforeFlankingEnemiesRecover(int recoilTicksLeft, bool shouldDodge)
+    {
+        var game = new Game(m_areas[4], 1);
+        var hero = game.Hero;
+        hero.Health = 24;
+        var guard = game.Add(ActorKind.Skeleton, Moves.Skeleton, 0x70, 16, hero.X + 13, hero.Z - 2);
+        var adder = game.Add(ActorKind.DeathAdder, Moves.DeathAdder, 0x50, 64, hero.X - 18, hero.Z - 4);
+        foreach (var enemy in new[] { guard, adder })
+        {
+            enemy.SetState(FighterState.Hurt, enemy.Moves.Hurt);
+            enemy.StateTicks = enemy.HurtDuration - recoilTicksLeft;
+        }
+        var input = new CodedController().Read(game);
+        Assert.That(input.Z != 0 && !input.Attack, Is.EqualTo(shouldDodge));
+    }
+
     [Test]
     public void SandwichedAutoplayerCommitsToLeavingTheAttackLane()
     {
@@ -1191,7 +1269,7 @@ public class GoldenAxeGameplayTests
         game.Actors.RemoveAll(a => a != game.Hero);
         var hero = game.Hero;
         game.Add(ActorKind.Heninger, Moves.Heninger, 0x18, 16, hero.X - 24, hero.Z);
-        game.Add(ActorKind.Longmoan, Moves.Longmoan, 0x78, 16, hero.X + 24, hero.Z);
+        game.Add(ActorKind.Longmoan, Moves.Longmoan, 0x78, 16, hero.X + 32, hero.Z);
         var controller = new CodedController();
         var first = controller.Read(game);
         Assert.That(Math.Abs(first.Z), Is.EqualTo(1), "Two enemies on opposing sides are enough to trigger an escape.");
@@ -1203,7 +1281,8 @@ public class GoldenAxeGameplayTests
         {
             hero.Z = startZ + first.Z * step;
             var input = controller.Read(game);
-            Assert.That(input, Is.EqualTo(first), $"Escape step {step}");
+            Assert.That(input.Z, Is.EqualTo(first.Z), $"Escape step {step}");
+            Assert.That(input.X, Is.EqualTo(step <= 8 ? 0 : -1), "Clear the lane, then cut past the nearer enemy.");
             Assert.That(Math.Abs(game.Ground(hero.X, hero.Z) - hero.Y), Is.LessThanOrEqualTo(8));
             Assert.That(game.ProjectView(hero.X, hero.Z, hero.Y).Y, Is.InRange(16, 208));
         }
@@ -1330,7 +1409,7 @@ public class GoldenAxeGameplayTests
         var later = EagleFeathers.Sample(0, game.TickCount + 10, game.CameraX);
         Assert.That(later.X, Is.LessThan(feather.X), "Wind should carry feathers to the left.");
         Assert.That(feather.Frame, Is.EqualTo(1042), "Use the feather identified in the MAME reference.");
-        Assert.That(later.Frame, Is.EqualTo(1042), "Do not cycle through the unrelated 1024-1041 frames.");
+        Assert.That(later.Frame, Is.EqualTo(1042), "The drifting feather keeps its original sprite.");
 
         var renderer = new ArcadeRenderer(data);
         var screen = new PixelScreenData(320, 224, data.Palette);
@@ -1376,6 +1455,8 @@ public class GoldenAxeGameplayTests
         dragon.Facing = facing;
         dragon.Rider = game.Hero;
         game.Hero.Mount = dragon;
+        var sounds = new System.Collections.Generic.List<ArcadeSound>();
+        game.PlaySound = (sound, _) => sounds.Add(sound);
         var bursts = 0;
         for (var tick = 0; tick < 240 && bursts < 3; tick++)
         {
@@ -1391,6 +1472,7 @@ public class GoldenAxeGameplayTests
         }
 
         Assert.That(bursts, Is.EqualTo(3));
+        Assert.That(sounds.Count(s => s == ArcadeSound.DragonBreath), Is.EqualTo(bursts));
     }
 
     [TestCase(0)]
@@ -1400,6 +1482,8 @@ public class GoldenAxeGameplayTests
     {
         var data = m_areas[0];
         var game = new Game(data, character);
+        var sounds = new System.Collections.Generic.List<ArcadeSound>();
+        game.PlaySound = (sound, _) => sounds.Add(sound);
         var dragon = new Fighter(1000, data, ActorKind.RedDragon, game.Character.RedDragonMoves, 0x44, 99)
         { X = game.Hero.X, Z = game.Hero.Z, Y = game.Hero.Y, Rider = game.Hero, Facing = 1 };
         game.Hero.Mount = dragon;
@@ -1412,6 +1496,8 @@ public class GoldenAxeGameplayTests
             game.Tick(default);
         var fireball = game.Actors.Single(a => a.Kind == ActorKind.Fireball);
         Assert.That(fireball.Owner, Is.SameAs(game.Hero));
+        Assert.That(sounds, Does.Contain(ArcadeSound.Fire));
+        Assert.That(sounds, Does.Not.Contain(ArcadeSound.FireballImpact));
         var shotX = fireball.X;
         var screen = new PixelScreenData(320, 224, data.Palette);
         new ArcadeRenderer(data).Draw(screen, game);
@@ -1430,8 +1516,9 @@ public class GoldenAxeGameplayTests
         Assert.That(fireball.X, Is.EqualTo(shotX + 4));
         for (var tick = 0; tick < 80 && !fireball.IsGone; tick++)
             game.Tick(default);
+        Assert.That(sounds.Count(s => s == ArcadeSound.FireballImpact), Is.EqualTo(1));
         Assert.That(enemy.Health, Is.EqualTo(8));
-        Assert.That(game.Hero.Health, Is.EqualTo(48));
+        Assert.That(game.Hero.Health, Is.EqualTo(Game.MaxHeroHealth));
         Assert.That(fireball.IsGone, Is.True);
     }
 
@@ -1449,7 +1536,7 @@ public class GoldenAxeGameplayTests
         for (var tick = 0; tick < 240 && game.Lives == 2; tick++)
             game.Tick(default);
         Assert.That(game.Lives, Is.EqualTo(1));
-        Assert.That(game.Hero.Health, Is.EqualTo(48));
+        Assert.That(game.Hero.Health, Is.EqualTo(Game.MaxHeroHealth));
         Assert.That(game.Ground(game.Hero.X, game.Hero.Z), Is.LessThan(5248));
         Assert.That(game.GameOver, Is.False);
     }
@@ -1646,7 +1733,7 @@ public class GoldenAxeGameplayTests
             game.Tick(new GameInput(Z: 1));
 
         Assert.That(hero.Z, Is.InRange(4302.5, 4304.0));
-        Assert.That(hero.Health, Is.EqualTo(48));
+        Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth));
         Assert.That(hero.State, Is.EqualTo(FighterState.Walking));
         Assert.That(game.Lives, Is.EqualTo(2));
     }
@@ -1673,12 +1760,12 @@ public class GoldenAxeGameplayTests
             game.Tick(new GameInput(Z: 1));
         Assert.That(body.State, Is.EqualTo(FighterState.Falling));
         Assert.That(game.Ground(body.X, body.Z), Is.GreaterThanOrEqualTo(5248));
-        Assert.That(hero.Health, Is.EqualTo(48));
+        Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth));
 
         for (var tick = 0; tick < 240 && game.Lives == 2; tick++)
             game.Tick(default);
         Assert.That(game.Lives, Is.EqualTo(1));
-        Assert.That(hero.Health, Is.EqualTo(48));
+        Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth));
         Assert.That(hero.Mount, Is.Null);
         Assert.That(game.Ground(hero.X, hero.Z), Is.InRange(3841, 5247));
     }
@@ -2285,10 +2372,10 @@ public class GoldenAxeGameplayTests
         Assert.That(game.Actors.Count(a => a.Kind == ActorKind.Food), Is.EqualTo(1));
     }
 
-    [TestCase(false, 47, 1)]
-    [TestCase(true, 47, 1)]
-    [TestCase(false, 48, -1)]
-    [TestCase(true, 48, -1)]
+    [TestCase(false, Game.MaxHeroHealth - 1, 1)]
+    [TestCase(true, Game.MaxHeroHealth - 1, 1)]
+    [TestCase(false, Game.MaxHeroHealth, -1)]
+    [TestCase(true, Game.MaxHeroHealth, -1)]
     public void MidStageControllerFavorsFoodOverNearbyPotions(bool carriedByThief, int health, int direction)
     {
         var game = new Game(m_areas[0], 2);
@@ -2573,10 +2660,43 @@ public class GoldenAxeGameplayTests
             game.Tick(default);
         Assert.That(game.MagicTick, Is.EqualTo(-1));
         Assert.That(enemy.Health, Is.EqualTo(12));
-        Assert.That(hero.Health, Is.EqualTo(48));
+        Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth));
         Assert.That(hero.Mount, Is.SameAs(beast));
         game.Tick(new GameInput(X: 1));
         Assert.That(beast.State, Is.EqualTo(FighterState.Walking));
+    }
+
+    [Test]
+    public void LethalGrabSoundsOnHiltContactAndLanding()
+    {
+        var game = new Game(m_areas[0], 0);
+        var victim = game.Add(ActorKind.Heninger, Moves.Heninger, 0x18, 1, game.Hero.X + 16, game.Hero.Z);
+        victim.Cooldown = 10000;
+        var sounds = new System.Collections.Generic.List<ArcadeSound>();
+        game.PlaySound = (sound, _) => sounds.Add(sound);
+        game.Tick(new GameInput(1, Attack: true));
+        for (var tick = 0; tick < 200 && game.Throws == 0; tick++)
+            game.Tick(default);
+        Assert.That(victim.State, Is.EqualTo(FighterState.Flying));
+        Assert.That(sounds, Does.Contain(ArcadeSound.SoldierHeavyRecoil));
+        Assert.That(sounds, Does.Contain(ArcadeSound.HeningerDeath));
+        Assert.That(sounds, Does.Not.Contain(ArcadeSound.Land));
+        for (var tick = 0; tick < 100 && victim.State == FighterState.Flying; tick++)
+            game.Tick(default);
+        Assert.That(victim.State, Is.EqualTo(FighterState.Down));
+        Assert.That(sounds.Count(sound => sound == ArcadeSound.Land), Is.EqualTo(1));
+    }
+
+    [Test]
+    public void ZeroOpacityHudGlowLeavesTheBackgroundPixelIntact()
+    {
+        var data = m_areas[0];
+        var screen = new PixelScreenData(1, 1, data.Palette);
+        screen.Clear(data.Black);
+        screen.BeginTranslucentSprite(0);
+        screen.SetPixel(0, 0, data.White);
+        screen.EndTranslucentSprite();
+        Assert.That(screen.Pixels[0], Is.EqualTo(data.Black));
     }
 
     [TestCase(0, false)]
@@ -2607,7 +2727,7 @@ public class GoldenAxeGameplayTests
         attacker.SetState(FighterState.Attacking, attacker.Moves.Attacks[0], true);
         attacker.Animation.Seek(data.Attacks[attacker.Animation.Address][2]);
         game.Tick(default);
-        Assert.That(hero.Health, Is.EqualTo(46), "An enemy striking from behind must still damage the busy hero.");
+        Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth - 2), "An enemy striking from behind must still damage the busy hero.");
         Assert.That(hero.State, Is.EqualTo(FighterState.Hurt));
         Assert.That(hero.Victim, Is.Null);
         Assert.That(victim.HeldBy, Is.Null);
@@ -2645,7 +2765,7 @@ public class GoldenAxeGameplayTests
         {
             game.Tick(controller.Read(game));
             bolt ??= game.Actors.FirstOrDefault(a => a.Kind == ActorKind.Lightning);
-            Assert.That(game.Hero.Health, Is.EqualTo(48), $"Lightning hit at tick {tick}");
+            Assert.That(game.Hero.Health, Is.EqualTo(Game.MaxHeroHealth), $"Lightning hit at tick {tick}");
             if (mounted)
                 Assert.That(game.Hero.Mount, Is.SameAs(beast), $"Lightning dismounted the hero at tick {tick}");
             if (bolt != null && (bolt.IsGone || (bolt.X - game.Hero.X) * bolt.Facing > 40))
@@ -2698,7 +2818,7 @@ public class GoldenAxeGameplayTests
             game.Tick(new GameInput(Jump: true));
         for (var tick = 0; tick < 80 && !bolt.IsGone && (bolt.X - game.Hero.X) * direction < 40; tick++)
             game.Tick(default);
-        Assert.That(game.Hero.Health, Is.EqualTo(jump ? 48 : 32));
+        Assert.That(game.Hero.Health, Is.EqualTo(jump ? Game.MaxHeroHealth : Game.MaxHeroHealth - 16));
         if (jump)
         {
             Assert.That((bolt.X - game.Hero.X) * direction, Is.GreaterThanOrEqualTo(40), "The bolt must pass beneath the jumping hero.");
@@ -2712,6 +2832,37 @@ public class GoldenAxeGameplayTests
         for (var tick = 0; tick < Game.LightningTrailTicks; tick++)
             game.Tick(default);
         Assert.That(game.LightningTrail, Is.Empty);
+    }
+
+    [Test]
+    public void LethalCastleSpellKnocksDownSurvivingGuardsAndLeavesStoneBodies()
+    {
+        var game = new Game(m_areas[4], 2);
+        var x = game.Hero.X + 40;
+        var z = game.Hero.Z;
+        var boss = game.Add(ActorKind.DeathAdder, Moves.DeathAdder, 0x50, 1, x, z);
+        var guard = game.Add(ActorKind.Skeleton, Moves.Skeleton, 0x6f, 40, x + 12, z);
+        game.Tick(new GameInput(Magic: true));
+        for (var tick = 0; tick < 600 && boss.Health > 0; tick++)
+            game.Tick(default);
+        Assert.That(guard.Health, Is.Zero);
+        Assert.That(guard.State, Is.EqualTo(FighterState.Flying));
+        for (var tick = 0; tick < 800 && guard.State != FighterState.Down; tick++)
+            game.Tick(default);
+        Assert.That(guard.State, Is.EqualTo(FighterState.Down));
+        Assert.That(ArcadeRenderer.ActorFade(game, guard), Is.EqualTo(1));
+        for (var tick = 0; tick < 500 && game.DeathAdderAxeLaunchTick == null; tick++)
+            game.Tick(default);
+        Assert.That(game.DeathAdderAxeLaunchTick, Is.Not.Null);
+        for (var tick = 0; tick < DeathAdderDefeat.ImpactTick / 2; tick++)
+            game.Tick(default);
+        Assert.That(ArcadeRenderer.ActorFade(game, guard), Is.EqualTo(0.5).Within(0.01));
+        for (var tick = 0; tick < 500 && boss.Animation.Address != DeathAdderDefeat.EmbeddedPose; tick++)
+            game.Tick(default);
+        Assert.That(boss.Animation.Address, Is.EqualTo(DeathAdderDefeat.EmbeddedPose));
+        Assert.That(game.StoneBodies, Does.Contain(guard));
+        Assert.That(ArcadeRenderer.ActorFade(game, guard), Is.Zero);
+        Assert.That(ArcadeRenderer.ActorFade(game, boss), Is.EqualTo(1));
     }
 
     [Test]
@@ -2750,7 +2901,7 @@ public class GoldenAxeGameplayTests
         Assert.That(bolt.X, Is.GreaterThan(hero.X));
         for (var tick = 0; tick < 48 && !bolt.IsGone; tick++)
             game.Tick(default);
-        Assert.That(hero.Health, Is.EqualTo(32));
+        Assert.That(hero.Health, Is.EqualTo(Game.MaxHeroHealth - 16));
         Assert.That(Math.Abs(hero.Z - bolt.Z), Is.LessThan(7));
     }
 
@@ -2950,7 +3101,7 @@ public class GoldenAxeGameplayTests
         game.Hero.SetState(FighterState.Down);
         for (var tick = 0; tick < 140; tick++)
             game.Tick(default);
-        Assert.That(game.Hero.Health, Is.EqualTo(48));
+        Assert.That(game.Hero.Health, Is.EqualTo(Game.MaxHeroHealth));
         Assert.That(game.Lives, Is.EqualTo(1));
         Assert.That(game.Potions, Is.EqualTo(1));
         Assert.That(game.Hero.Facing, Is.EqualTo(1));
@@ -3040,6 +3191,21 @@ public class GoldenAxeGameplayTests
             game.Tick(default);
         Assert.That(skeleton.State, Is.EqualTo(FighterState.Idle));
         Assert.That(game.OpenedSkeletonMounds, Does.Contain(spawn));
+    }
+
+    [Test]
+    public void HeningerSwipeMirrorsAroundHisDisplayedBodyPose()
+    {
+        var game = new Game(m_areas[0]);
+        var enemy = game.Add(ActorKind.Heninger, Moves.Heninger, 0x1b, 16, game.Hero.X + 40, game.Hero.Z);
+        enemy.SetState(FighterState.Attacking, enemy.Moves.Attacks[0], attack: true);
+        enemy.Animation.Seek(2);
+        enemy.Facing = 1;
+        Assert.That(WeaponSwipe.Sample(enemy), Is.EqualTo((166, 0x20, -22, -33, true)));
+        enemy.Facing = -1;
+        Assert.That(WeaponSwipe.Sample(enemy), Is.EqualTo((166, 0x20, 22, -33, false)));
+        enemy.Animation.Seek(6);
+        Assert.That(WeaponSwipe.Sample(enemy), Is.Null);
     }
 
     [TestCase(0, 3, 73, 75, 92, 86, WeaponSwipe.SilverPalette)]
@@ -3321,6 +3487,12 @@ public class GoldenAxeGameplayTests
         byte[] PromptPixels() => Enumerable.Range(48, prompt.Height).SelectMany(y => screen.Pixels.Skip(y * 320 + 248).Take(prompt.Width)).ToArray();
         renderer.Draw(screen, game);
         var visible = PromptPixels();
+        var goPans = new System.Collections.Generic.List<float>();
+        game.PlaySound = (sound, pan) =>
+        {
+            if (sound == ArcadeSound.Go)
+                goPans.Add(pan);
+        };
         for (var y = 0; y < prompt.Height; y++)
         for (var x = 0; x < prompt.Width; x++)
         {
@@ -3333,6 +3505,10 @@ public class GoldenAxeGameplayTests
             game.Tick(default);
         renderer.Draw(screen, game);
         Assert.That(PromptPixels(), Is.Not.EqualTo(visible));
+        Assert.That(goPans, Is.Empty);
+        for (var tick = 0; tick < 60; tick++)
+            game.Tick(default);
+        Assert.That(goPans.Single(), Is.InRange(0.6f, 0.7f));
     }
 
     [TestCase(0, 4511, 0xa342, 0xa0ac)]
