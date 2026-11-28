@@ -18,8 +18,7 @@ internal static class StoryMap
         var name = $"story-map{data.AreaIndex + 1}";
         try
         {
-            var json = File.ReadAllText(Path.Combine(ArcadeData.AssetDirectory, name + ".json"));
-            var timeline = JsonConvert.DeserializeObject<Timeline>(json);
+            var timeline = ArcadeJson.Read<Timeline>(Path.Combine(ArcadeData.AssetDirectory, name + ".json"));
             if (timeline == null)
                 return null;
 
@@ -30,7 +29,7 @@ internal static class StoryMap
                 tick => tick >= timeline.FirstQuill && tick < quillEnd ? origins[tick - timeline.FirstQuill] : null,
                 quillEnd);
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
         {
             return null;
         }

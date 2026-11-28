@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 
+import brotli
 import numpy as np
 from PIL import Image
 
@@ -83,16 +84,15 @@ def extract(recording, origins, assets, stem):
                   for y, (first, text) in sorted(lines.items())]
     timeline = dict(ticks=len(frames), inkTiles=ink_tiles, text=text_lines,
                     firstQuill=origins["firstQuill"], quill=origins["quill"])
-    # Keep long coordinate lists compact while preserving legible text and timing.
-    fields = [f'  "{name}": {json.dumps(value)}' for name, value in timeline.items()]
-    stem.with_suffix(".json").write_text("{\n" + ",\n".join(fields) + "\n}\n")
+    encoded = json.dumps(timeline, separators=(",", ":")).encode("utf-8")
+    stem.with_suffix(".json.br").write_bytes(brotli.compress(encoded, quality=11))
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recording", type=Path, help="320x224 RGBA frames rendered without hardware sprites")
     parser.add_argument("origins", type=Path, help="JSON with ticks, firstQuill and per-tick quill [x,y] sprite origins")
-    parser.add_argument("output", type=Path, help="Output basename for the PNG sheet and JSON timeline")
+    parser.add_argument("output", type=Path, help="Output basename for the PNG sheet and .json.br timeline")
     args = parser.parse_args()
     assets = Path(__file__).resolve().parents[1] / "G33kShell.Desktop/Assets/GoldenAxe"
     extract(args.recording, json.loads(args.origins.read_text()), assets, args.output)

@@ -39,7 +39,9 @@ internal sealed class ArcadeData
     public static string AssetDirectory => Path.Combine(AppContext.BaseDirectory, "Assets", "GoldenAxe");
     public static string LocalAssetDirectory => Path.Combine(Assembly.GetEntryAssembly().GetAppSettingsPath().FullName, "GoldenAxe");
     public static readonly string[] RequiredFiles = ["sprites.json", "sprites-0.png", "tiles.png", "level1.json", "level2.json", "level3.json", "level4.json", "level5.json", "magic.json"];
-    public static bool IsAvailable => RequiredFiles.All(f => File.Exists(Path.Combine(AssetDirectory, f)));
+    public static bool IsAvailable => RequiredFiles.All(f => f.EndsWith(".json", StringComparison.Ordinal)
+        ? ArcadeJson.Exists(Path.Combine(AssetDirectory, f))
+        : File.Exists(Path.Combine(AssetDirectory, f)));
 
 
     public SpriteFrame[] Frames { get; }
@@ -293,14 +295,14 @@ internal sealed class ArcadeData
     public ArcadeData(string directory, int areaIndex = 0)
     {
         AreaIndex = areaIndex is >= 0 and < AreaCount ? areaIndex : throw new ArgumentOutOfRangeException(nameof(areaIndex));
-        var sprites = JObject.Parse(File.ReadAllText(Path.Combine(directory, "sprites.json")));
-        var level = JObject.Parse(File.ReadAllText(Path.Combine(directory, $"level{areaIndex + 1}.json")));
+        var sprites = ArcadeJson.Read<JObject>(Path.Combine(directory, "sprites.json"));
+        var level = ArcadeJson.Read<JObject>(Path.Combine(directory, $"level{areaIndex + 1}.json"));
         Frames = sprites["frames"].Select(f => new SpriteFrame((int)f[1], (int)f[2], (int)f[3], (int)f[4], (int)f[5], (int)f[6])).ToArray();
-        Animations = ((JObject)sprites["anims"]).Properties().ToDictionary(p => Hex(p.Name), p => p.Value.Select(s =>
+        Animations = ReadScripts(sprites["anims"], steps => steps.Select(s =>
             new AnimationStep((int)s[0], Math.Max(1, (int)s[1]), (int)s[2], (int)s[3], (int)s[4], s[5].ToObject<int[]>())).ToArray());
         FixMaceSwingPoses();
-        Attacks = ((JObject)sprites["attacks"]).Properties().ToDictionary(p => Hex(p.Name), p => p.Value.ToObject<int[]>());
-        Riders = ((JObject)sprites["riders"]).Properties().ToDictionary(p => Hex(p.Name), p => p.Value.ToObject<int[][]>());
+        Attacks = ReadScripts(sprites["attacks"], value => value.ToObject<int[]>());
+        Riders = ReadScripts(sprites["riders"], value => value.ToObject<int[][]>());
         SpriteColors = sprites["palettes"].Select(p => Enumerable.Range(0, 16).Select(i => Hex(p.ToString().Substring(i * 6, 6))).ToArray()).ToArray();
         (SpritePens, SpriteStride) = ReadPens(Path.Combine(directory, "sprites-0.png"), 17);
         (TilePens, TileStride) = ReadPens(Path.Combine(directory, "tiles.png"), 32);
@@ -312,7 +314,7 @@ internal sealed class ArcadeData
             Sky = ReadLayer(sky);
             SkyScrollX = sky["scrollX"].ToObject<int[]>();
         }
-        HeightMap = Convert.FromBase64String((string)level["height"]);
+        HeightMap = ReadHeightMap(level["height"]);
         // The arcade consumes these in table order, even when a later record has a lower trigger.
         Spawns = level["spawns"].Select(s => new SpawnDefinition((int)s[0], (int)s[1], (int)s[2], (int)s[3], (int)s[4])).ToArray();
         CampSpawns = level["camp"].Select(s => new SpawnDefinition((int)s[0], (int)s[1], (int)s[2], (int)s[3], (int)s[4])).ToArray();
@@ -323,8 +325,8 @@ internal sealed class ArcadeData
         CameraPath = ((JObject)level["camPath"]).Properties().ToDictionary(p => int.Parse(p.Name, CultureInfo.InvariantCulture), p => p.Value.ToObject<int[]>());
         TileColors = ((JObject)level["palettes"]).Properties().Where(p => p.Name == DayPalette || p.Name == BossPalette || p.Name == "0").ToDictionary(p => p.Name, p => DecodeWords((string)p.Value));
         var forestCapture = Path.Combine(directory, "forest-palettes.json");
-        var forestSteps = areaIndex == 0 && File.Exists(forestCapture)
-            ? JObject.Parse(File.ReadAllText(forestCapture)).Properties().Select(step =>
+        var forestSteps = areaIndex == 0 && ArcadeJson.Exists(forestCapture)
+            ? ArcadeJson.Read<JObject>(forestCapture).Properties().Select(step =>
             {
                 var colors = (uint[])TileColors[DayPalette].Clone();
                 // The capture contains only the affected tile palette range, starting at group 64.
@@ -332,7 +334,7 @@ internal sealed class ArcadeData
                 return (Progress: int.Parse(step.Name, CultureInfo.InvariantCulture), Colors: colors);
             }).OrderBy(step => step.Progress).ToArray()
             : [];
-        Magic = JObject.Parse(File.ReadAllText(Path.Combine(directory, "magic.json"))).Properties().ToDictionary(p => p.Name, p => p.Value.ToObject<int[][][][]>());
+        Magic = ReadSpells(ArcadeJson.Read<JObject>(Path.Combine(directory, "magic.json")));
         Magic["ax"] = HighMagic.Ax(Magic["ax"]);
         Magic["gilius"] = HighMagic.Gilius(Magic["gilius"]);
         Magic["tyris"] = TyrisMagic.Expand(Magic["tyris"], Frames);
@@ -532,7 +534,61 @@ internal sealed class ArcadeData
     }
 
     private static int Hex(string text) => int.Parse(text, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-    private static TileLayer ReadLayer(JToken t) => new((int)t["x"], (int)t["y"], (int)t["w"], (int)t["h"], DecodeWords((string)t["cells"]));
+
+    private static Dictionary<int, T> ReadScripts<T>(JToken table, Func<JToken, T> decode)
+    {
+        // Each address owns its decoded steps. Pose corrections and swipes can differ between aliases.
+        return ((JObject)table).Properties().ToDictionary(p => Hex(p.Name), p =>
+            decode(p.Value.Type == JTokenType.String ? table[(string)p.Value] : p.Value));
+    }
+
+    private static Dictionary<string, int[][][][]> ReadSpells(JObject data)
+    {
+        if (data["spells"] is not JObject spells)
+            return data.ToObject<Dictionary<string, int[][][][]>>();
+
+        var frames = data["frames"].ToObject<int[][][]>();
+        // The hero-specific effects replace draw entries in individual ticks during loading.
+        return spells.Properties().ToDictionary(p => p.Name, p => p.Value.Select(timeline =>
+            timeline.Values<int>().Select(i => frames[i].ToArray()).ToArray()).ToArray());
+    }
+
+    private static byte[] ReadHeightMap(JToken height)
+    {
+        if (height.Type == JTokenType.String)
+            return Convert.FromBase64String((string)height);
+
+        const int rows = 64;
+        var columns = Convert.FromBase64String((string)height["columns"]);
+        var indices = Convert.FromBase64String((string)height["indices"]);
+        var map = new byte[indices.Length * rows];
+        for (var i = 0; i < indices.Length; i++)
+            Buffer.BlockCopy(columns, indices[i] * rows, map, i * rows, rows);
+        return map;
+    }
+
+    private static TileLayer ReadLayer(JToken layer)
+    {
+        var width = (int)layer["w"];
+        var height = (int)layer["h"];
+        uint[] cells;
+        if (layer["tiles24"] is { } packed)
+        {
+            var bytes = Convert.FromBase64String((string)packed);
+            if (bytes.Length != width * height * 3)
+                throw new InvalidDataException("Tile data does not match the layer dimensions.");
+            cells = new uint[width * height];
+            for (var i = 0; i < cells.Length; i++)
+            {
+                var offset = i * 3;
+                var cell = (uint)(bytes[offset] | bytes[offset + 1] << 8 | bytes[offset + 2] << 16);
+                cells[i] = cell == 0xffffff ? uint.MaxValue : cell;
+            }
+        }
+        else
+            cells = DecodeWords((string)layer["cells"]);
+        return new TileLayer((int)layer["x"], (int)layer["y"], width, height, cells);
+    }
 
     private static uint[] DecodeWords(string text)
     {
