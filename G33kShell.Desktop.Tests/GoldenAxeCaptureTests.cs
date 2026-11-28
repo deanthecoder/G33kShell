@@ -691,16 +691,30 @@ public sealed class GoldenAxeCaptureTests
     private static (Game, int, Func<int, GameInput>) WeaponSwipes(ArcadeData data, int character)
     {
         var game = new Game(data, character, new Random(0));
-        game.Hero.X = game.Progress + 140;
-        return (game, 288, tick =>
+        var hero = game.Hero;
+        hero.X = game.Progress + 140;
+        const int moveTicks = 64;
+        const int movesPerDirection = 5;
+        return (game, moveTicks * movesPerDirection * 2, tick =>
         {
-            game.Actors.RemoveAll(a => a != game.Hero);
-            if (tick % 48 == 0)
+            game.Actors.RemoveAll(a => a != hero);
+            var move = tick / moveTicks % movesPerDirection;
+            var age = tick % moveTicks;
+            if (age == 0)
             {
-                game.Hero.Facing = tick < 144 ? 1 : -1;
-                game.Hero.SetState(FighterState.Attacking, game.Hero.Moves.Attacks[tick / 48 % 3], attack: true);
+                hero.Facing = tick < moveTicks * movesPerDirection ? 1 : -1;
+                hero.Connected = false;
+                hero.SetState(FighterState.Idle, hero.Moves.Idle);
+                if (move < 3)
+                    hero.SetState(FighterState.Attacking, hero.Moves.Attacks[move], attack: true);
             }
-            return default;
+            return move switch
+            {
+                3 when age == 0 => new GameInput(Jump: true),
+                3 when age == 18 => new GameInput(Attack: true),
+                4 when age == 0 => new GameInput(Jump: true, Attack: true),
+                _ => default
+            };
         });
     }
 

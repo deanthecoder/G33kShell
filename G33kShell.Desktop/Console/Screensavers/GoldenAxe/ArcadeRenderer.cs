@@ -255,6 +255,12 @@ internal sealed class ArcadeRenderer
                 ? (byte)(255 * Math.Clamp(1 - (game.TickCount - actor.PickupTick) / (double)Game.PickupFadeTicks, 0, 1))
                 : (byte)(255 - 18 * Math.Min(pulse, 12 - pulse));
             opacity = (byte)(opacity * actorFade);
+            if (WeaponSwipe.Sample(actor) is { } swipe)
+            {
+                screen.BeginTranslucentSprite((byte)((opacity + 1) / 2));
+                Sprite(screen, swipe.Frame, swipe.Palette, point.X + swipe.Dx, point.Y + swipe.Dy, swipe.Flip);
+                screen.EndTranslucentSprite();
+            }
             var translucent = opacity < 255;
             if (translucent)
                 screen.BeginTranslucentSprite(opacity);
@@ -282,8 +288,6 @@ internal sealed class ArcadeRenderer
                     screen.EndTranslucentSprite();
                 }
             }
-            if (WeaponSwipe.Sample(actor, m_data) is { } swipe)
-                Sprite(screen, swipe.Frame, swipe.Palette, point.X + swipe.Dx, point.Y + swipe.Dy, swipe.Flip);
             if (actor.Rider != null && m_data.Riders.TryGetValue(actor.Animation.Address, out var riders))
             {
                 var rider = riders[Math.Min(actor.Animation.Index, riders.Length - 1)];

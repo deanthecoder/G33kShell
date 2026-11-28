@@ -8,68 +8,83 @@
 //
 // THE SOFTWARE IS PROVIDED AS IS, WITHOUT WARRANTY OF ANY KIND.
 
-using System;
-
 namespace G33kShell.Desktop.Console.Screensavers.GoldenAxe;
 
 /// <summary>
-/// Attaches extracted weapon trails to the active portion of matching attack scripts.
+/// Selects the arcade's weapon trail for the hero's current attack pose.
 /// </summary>
 internal static class WeaponSwipe
 {
     public const int SilverPalette = 0x16;
-    public const int GoldPalette = 0x40;
+    public const int GoldPalette = 0x17;
 
-    public static (int Frame, int Palette, double Dx, double Dy, bool Flip)? Sample(Fighter actor, ArcadeData data)
+    public static (int Frame, int Palette, int Dx, int Dy, bool Flip)? Sample(Fighter actor)
     {
-        if (actor.State != FighterState.Attacking || actor.Mount != null ||
-            !data.Attacks.TryGetValue(actor.Animation.Address, out var attack))
-            return null;
-
-        var move = Array.IndexOf(actor.Moves.Attacks, actor.Animation.Address);
-        // These groups follow the corresponding weapon poses in the atlas. Kicks, stabs,
-        // mounted attacks and charges have no matching sweep and must not acquire one.
-        ReadOnlySpan<int> frames = (actor.Kind, actor.Moves.Idle, move) switch
-        {
-            (ActorKind.Hero, 0xdfea, 0) => [73, 74, 75, 76],
-            (ActorKind.Hero, 0xdfea, 1) => [78, 79, 80, 81],
-            (ActorKind.Hero, 0xdfea, 2) => [83, 84, 85, 86],
-            (ActorKind.Hero, 0x1192a, 0) => [367, 368, 369, 370],
-            (ActorKind.Hero, 0x1192a, 1) => [371, 372, 373, 374],
-            (ActorKind.Hero, 0x150ac, 0) => [948, 949, 950],
-            (ActorKind.Hero, 0x150ac, 1) => [951, 952, 953, 954],
-            (ActorKind.Hero, 0x150ac, 2) => [955, 956, 957],
-            (ActorKind.Heninger, _, 0) => [166, 167, 168, 169, 170],
-            (ActorKind.Heninger, _, 1) => [171, 172, 173, 174, 175],
-            (ActorKind.Heninger, _, 2) => [176, 177, 178, 179],
-            (ActorKind.Skeleton, _, 0) => [858, 859, 860, 861],
-            (ActorKind.Skeleton, _, 1) => [862, 863, 864, 865, 866],
-            (ActorKind.Skeleton, _, 2) => [867, 868, 869, 870, 871],
-            _ => []
-        };
-        if (frames.IsEmpty)
+        if (actor.Kind != ActorKind.Hero || actor.Mount != null ||
+            actor.State is not (FighterState.Attacking or FighterState.Jumping))
             return null;
 
         var animation = actor.Animation;
-        var elapsed = animation.StepTicks;
-        for (var i = attack[2]; i < animation.Index; i++)
-            elapsed += animation.Steps[i].Duration;
-        for (var i = animation.Index; i < attack[2]; i++)
-            elapsed -= animation.Steps[i].Duration;
-        var trailTick = elapsed + 2;
-        if (trailTick < 0 || trailTick >= frames.Length * 2)
+        // Offsets are from the actor's origin, including the body pose offset.
+        // Back attacks reverse the hero's facing before playing their mirrored poses.
+        var (frame, dx, dy) = (animation.Address, animation.Index) switch
+        {
+            // Ax
+            (0xe13a, 3 or 4) => (73, 21, -42),
+            (0xe13a, 5) => (74, 33, -32),
+            (0xe13a, 6) when actor.Connected => (75, 4, -31),
+            (0xe25e, 2) => (76, 20, -31),
+            (0xe25e, 3 or 4) => (77, 41, -35),
+            (0xe25e, 5) => (78, 32, -74),
+            (0xe25e, 6) => (79, -5, -66),
+            (0xe38c, 1) => (80, -34, -47),
+            (0xe38c, 2) => (81, -32, -28),
+            (0xe38c, 3) => (82, -6, -24),
+            (0xe38c, 4 or 5) => (83, 31, -31),
+            (0xe38c, 6) => (84, 27, -71),
+            (0xe38c, 7) => (85, -6, -68),
+            (0xe4d6, 1) => (86, 12, -53),
+            (0xe4d6, 2) => (87, -13, -57),
+            (0xe4d6, 3) => (88, 22, -60),
+            (0xe4d6, 4) => (89, 28, -64),
+            (0xe4d6, 5) => (90, 10, -65),
+            (0xe4d6, 6 or 7) => (91, 43, -42),
+
+            // Tyris
+            (0x11a3e, 3) => (367, 14, -42),
+            (0x11a3e, 4 or 5) => (368, 25, -24),
+            (0x11a3e, 6) when actor.Connected => (369, -1, -24),
+            (0x11b62, 2) => (370, 2, -27),
+            (0x11b62, 3 or 4) => (371, 32, -29),
+            (0x11b62, 5) => (372, 23, -60),
+            (0x11da0, 2) => (373, -8, -53),
+            (0x11da0, 3) => (374, 19, -57),
+            (0x11da0, 4) => (375, 27, -59),
+            (0x11da0, 5) => (376, 15, -62),
+            (0x11da0, 6 or 7) => (377, 45, -39),
+
+            (0xe5e0 or 0x11eaa, 1) => (92, -9, -50),
+            (0xe5e0 or 0x11eaa, 2) => (93, 31, -9),
+
+            // Gilius
+            (0x151fc, 2) => (950, -12, -28),
+            (0x151fc, 3 or 4) => (951, 30, -14),
+            (0x151fc, 5) when actor.Connected => (952, 4, 1),
+            (0x15300, 1) => (953, -21, -11),
+            (0x15300, 2) => (954, 22, -10),
+            (0x15300, 3 or 4) => (955, 41, -20),
+            (0x15300, 5) => (956, 7, -36),
+            (0x1542e, 3) => (948, 0, -50),
+            (0x1542e, 4 or 5) => (949, 31, -44),
+            (0x1568c, 0 or 3) => (958, 37, 8),
+            (0x1568c, 2) => (957, -6, -34),
+            _ => default
+        };
+        if (frame == 0)
             return null;
 
-        var index = frames[trailTick / 2];
-        var frame = data.Frames[index];
-        var step = animation.Current;
-        var flip = actor.Facing > 0;
-        // Align the trail's center with the weapon's strike box and mirror the whole attachment.
-        var dx = (step.Dx + (attack[3] + attack[4]) / 2.0) * actor.Facing -
-            (frame.Ox + frame.Width / 2.0) * (flip ? -1 : 1);
-        var dy = step.Dy + (attack[5] + attack[6]) / 2.0 - (frame.Oy + frame.Height / 2.0);
-        var palette = actor.Kind == ActorKind.Hero && actor.Moves.Idle == 0x150ac ? GoldPalette : SilverPalette;
-        // Attachment timing and palettes are approximations pending arcade comparison.
-        return (index, palette, dx, dy, flip);
+        var palette = frame is >= 948 and <= 958 ? GoldPalette : SilverPalette;
+        var flip = (animation.Current.Flags & 1) != 0 ^ actor.Facing < 0;
+        return (frame, palette, dx * actor.Facing, dy, flip);
     }
 }

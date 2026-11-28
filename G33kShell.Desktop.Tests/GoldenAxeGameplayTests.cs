@@ -2969,40 +2969,52 @@ public class GoldenAxeGameplayTests
         Assert.That(game.OpenedSkeletonMounds, Does.Contain(spawn));
     }
 
-    [TestCase(0)]
-    [TestCase(1)]
-    [TestCase(2)]
-    public void WeaponTrailsFollowTheStrikeAndMirrorWithTheHero(int character)
+    [TestCase(0, 3, 73, 75, 92, 86, WeaponSwipe.SilverPalette)]
+    [TestCase(1, 3, 367, 369, 92, 373, WeaponSwipe.SilverPalette)]
+    [TestCase(2, 2, 950, 952, 957, 0, WeaponSwipe.GoldPalette)]
+    public void WeaponTrailsFollowTheAttackPose(int character, int firstPose, int firstFrame,
+        int connectedFrame, int jumpFrame, int backFrame, int palette)
     {
-        var data = m_areas[0];
-        var hero = new Game(data, character).Hero;
+        var game = new Game(m_areas[0], character);
+        var hero = game.Hero;
         hero.SetState(FighterState.Attacking, hero.Moves.Attacks[0], attack: true);
-        Assert.That(WeaponSwipe.Sample(hero, data), Is.Null, "No trail while the weapon is held ready.");
-        var seen = 0;
-        for (var tick = 0; tick < 50; tick++)
+        hero.Animation.Seek(firstPose - 1);
+        Assert.That(WeaponSwipe.Sample(hero), Is.Null, "The wind-up has no trail.");
+
+        hero.Animation.Seek(firstPose);
+        hero.Facing = 1;
+        var right = WeaponSwipe.Sample(hero)!.Value;
+        hero.Facing = -1;
+        var left = WeaponSwipe.Sample(hero)!.Value;
+        Assert.That(right.Frame, Is.EqualTo(firstFrame));
+        Assert.That(right.Palette, Is.EqualTo(palette));
+        Assert.That(right.Flip, Is.True);
+        Assert.That(left, Is.EqualTo((right.Frame, right.Palette, -right.Dx, right.Dy, false)));
+
+        hero.Animation.Seek(firstPose + 3);
+        Assert.That(WeaponSwipe.Sample(hero), Is.Null, "A missed strike skips the follow-through trail.");
+        hero.Connected = true;
+        Assert.That(WeaponSwipe.Sample(hero)?.Frame, Is.EqualTo(connectedFrame));
+
+        hero.SetState(FighterState.Jumping, hero.Moves.JumpAttack, attack: true);
+        hero.Animation.Seek(character == 2 ? 2 : 1);
+        Assert.That(WeaponSwipe.Sample(hero)?.Frame, Is.EqualTo(jumpFrame));
+
+        hero.SetState(FighterState.Attacking, game.Character.Back, attack: true);
+        hero.Animation.Seek(character == 0 ? 1 : 2);
+        if (backFrame == 0)
+            Assert.That(WeaponSwipe.Sample(hero), Is.Null, "Gilius's back attack has no trail.");
+        else
         {
-            hero.Facing = 1;
-            var right = WeaponSwipe.Sample(hero, data);
-            hero.Facing = -1;
-            var left = WeaponSwipe.Sample(hero, data);
-            Assert.That(left.HasValue, Is.EqualTo(right.HasValue));
-            if (right is { } r && left is { } l)
-            {
-                seen++;
-                Assert.That(l.Frame, Is.EqualTo(r.Frame));
-                Assert.That(l.Dx, Is.EqualTo(-r.Dx));
-                Assert.That(l.Dy, Is.EqualTo(r.Dy));
-                Assert.That(l.Flip, Is.Not.EqualTo(r.Flip));
-            }
-            if (hero.Animation.Tick())
-                break;
+            var back = WeaponSwipe.Sample(hero)!.Value;
+            Assert.That(back.Frame, Is.EqualTo(backFrame));
+            Assert.That(back.Flip, Is.True, "The back-attack pose mirrors the sprite facing.");
         }
-        Assert.That(seen, Is.InRange(6, 10), "A brief sweep, not a persistent weapon glow.");
+
         hero.SetState(FighterState.Hurt, hero.Moves.Hurt);
-        Assert.That(WeaponSwipe.Sample(hero, data), Is.Null, "Interrupted attacks lose their trail immediately.");
+        Assert.That(WeaponSwipe.Sample(hero), Is.Null, "Interrupted attacks lose their trail immediately.");
         hero.SetState(FighterState.Attacking, hero.Moves.Attacks[3], attack: true);
-        hero.Animation.Seek(data.Attacks[hero.Animation.Address][2]);
-        Assert.That(WeaponSwipe.Sample(hero, data), Is.Null, "Kicks have no weapon sweep.");
+        Assert.That(WeaponSwipe.Sample(hero), Is.Null, "Combo finishers have no weapon sweep.");
     }
 
     [TestCase(0, 65)]
