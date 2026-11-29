@@ -114,7 +114,9 @@ G33kShell also monitors its own memory use. It writes a detailed process, manage
 ## License
 MIT © Dean Edis. See `LICENSE` for details.
 
-### Golden Axe (private exercise)
+### Golden Axe
+
+[Play the full standalone Golden Axe game for Windows and Mac](https://github.com/deanthecoder/GoldenAxe).
 
 Special thanks to **[atomic14](https://github.com/atomic14)** for
 **[golden-axe](https://github.com/atomic14/golden-axe)**. That project's arcade data
