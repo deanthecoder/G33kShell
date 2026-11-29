@@ -377,6 +377,7 @@ internal sealed class ArcadeRenderer
             PotionSparkles.DrawTrails(screen, game, m_lightBlue, m_data.White, effectOpacity);
         if (game.GoVisible)
             DrawGoPrompt(screen);
+        DrawFeathers(screen, game);
         const int stageClearDelayTicks = 60;
         if (game.GameOver || game.Complete && !game.IsCamp && game.AreaIndex < ArcadeData.AreaCount - 1 &&
             game.EndStateTicks >= stageClearDelayTicks)
@@ -388,7 +389,6 @@ internal sealed class ArcadeRenderer
             Text(screen, message, (ArcadeData.Width - message.Length * 8) / 2, 96);
             screen.EndTranslucentSprite();
         }
-        DrawFeathers(screen, game);
         // Apply the approved contrast after lighting, translucency, screen shake and HUD composition.
         screen.OutputColorCurve = s_outputColorCurve;
         ProfileStage?.Invoke("final overlays");
@@ -539,7 +539,7 @@ internal sealed class ArcadeRenderer
 
     internal static double ActorFade(Game game, Fighter actor)
     {
-        if (actor.WaitingUnderMound)
+        if (actor.WaitingUnderMound || actor.State == FighterState.Entering && actor.SpawnParameter != 0)
             return 0;
         if (actor.IsEnemy && actor.Kind != ActorKind.DeathAdder && game.DeathAdderAxeLaunchTick is { } launch)
         {

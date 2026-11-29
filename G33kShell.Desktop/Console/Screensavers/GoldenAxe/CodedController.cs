@@ -130,7 +130,7 @@ internal sealed class CodedController(bool usePlunges = true)
         var tz = item?.Z ?? target?.Z ?? game.FindFloor(hero.X + 24, hero.Z);
         var dx = tx - hero.X;
         var dz = tz - hero.Z;
-        if (game.AreaIndex == 2 && !game.IsCamp && hero == game.Hero && hero.IsFree &&
+        if (game.AreaIndex == 2 && !game.IsCamp && hero.IsFree &&
             hero.X is >= 4736 and <= 4912 && BridgeCrossing(game, hero, tx) is { } crossing)
             return crossing;
         if (target != null && item == null && Math.Abs(target.Y - hero.Y) > 24)

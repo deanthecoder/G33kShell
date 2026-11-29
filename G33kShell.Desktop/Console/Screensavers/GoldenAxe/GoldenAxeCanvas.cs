@@ -144,7 +144,7 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
         else
         {
             m_mapSeconds += Math.Max(0, elapsed);
-            if (!m_map.AdvanceTo(m_mapSeconds))
+            if ((IsInteractive && m_keyboard.Read().AdvanceDialogue) || !m_map.AdvanceTo(m_mapSeconds))
             {
                 using (PixelScreen.Lock(out var mapEnd))
                     m_map.Draw(mapEnd, null, double.PositiveInfinity);

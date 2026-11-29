@@ -19,6 +19,8 @@ internal sealed class AnimatedTitle
     private static readonly int[] s_letters = [1046, 1047, 1048, 1049, 1050, 1051, 1052, 1053, 1050];
     private static readonly int[] s_centers = [39, 67, 96, 124, 153, 181, 224, 251, 279];
     private const int FadeStart = 598, FadeTicks = 30, LogoTop = 145, LogoHeight = 32;
+    private const int EmblemGlintStart = FadeStart + FadeTicks + 24;
+    private const int WordmarkGlintStart = EmblemGlintStart + 78;
     private readonly byte[] m_background = new byte[Width * LogoHeight];
     private readonly Dictionary<(byte From, byte To, double Opacity), byte> m_blendPens = new();
     private readonly int m_firstBlendPen;
@@ -108,7 +110,7 @@ internal sealed class AnimatedTitle
             CrossfadeTitle(screen, tick);
         else
         {
-            int? sweep = tick is >= 632 and <= 685 ? (tick - 632) * 6 - 12 : null;
+            int? sweep = tick >= WordmarkGlintStart && tick <= WordmarkGlintStart + 53 ? (tick - WordmarkGlintStart) * 6 - 12 : null;
             Sprite(screen, 1127, m_logo, 17, LogoTop, 287, LogoHeight, glintX: sweep);
         }
         if (tick >= 596)
@@ -237,7 +239,7 @@ internal sealed class AnimatedTitle
     private void DrawEmblem(PixelScreenData screen, int top, int tick)
     {
         // A single diagonal reflection passes over the raised gold after the emblem settles.
-        var sweep = (tick - 508) * 6;
+        var sweep = (tick - EmblemGlintStart) * 6;
         for (var y = 0; top + y < Height; y++)
         for (var x = 0; x < Width; x++)
         {

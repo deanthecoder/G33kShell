@@ -1559,9 +1559,11 @@ public class GoldenAxeGameplayTests
         Assert.That(game.Hero.X - startX, Is.EqualTo(92));
     }
 
-    [TestCase(1, 4778, 4840)]
-    [TestCase(-1, 4862, 4799)]
-    public void ShoulderBargeCrossesTheStageFiveBridge(int direction, int start, int farBank)
+    [TestCase(1, 4778, 4840, false)]
+    [TestCase(1, 4788, 4840, true)]
+    [TestCase(-1, 4862, 4799, false)]
+    [TestCase(-1, 4852, 4799, true)]
+    public void ShoulderBargeCrossesTheStageFiveBridge(int direction, int start, int farBank, bool mounted)
     {
         var game = new Game(m_areas[2], 1);
         AdvanceTo(game, 4625);
@@ -1569,15 +1571,24 @@ public class GoldenAxeGameplayTests
         hero.X = start;
         hero.Z = 4184;
         hero.Y = game.Ground(hero.X, hero.Z);
-        for (var tick = 0; tick < 6; tick++)
+        var body = hero;
+        if (mounted)
+        {
+            body = game.Add(ActorKind.RedDragon, game.Character.RidingMoves(ActorKind.RedDragon), 0x23, 99, hero.X, hero.Z);
+            hero.Mount = body;
+            body.Rider = hero;
+        }
+        for (var tick = 0; tick < (mounted ? 0 : 6); tick++)
             game.Tick(new GameInput(X: direction, Run: true));
         game.Tick(new GameInput(X: direction, Run: true, Attack: true));
-        Assert.That(hero.State, Is.EqualTo(FighterState.Dashing));
+        Assert.That(body.State, Is.EqualTo(FighterState.Dashing));
         for (var tick = 0; tick < 40; tick++)
             game.Tick(default);
 
         Assert.That((hero.X - farBank) * direction, Is.GreaterThanOrEqualTo(0));
         Assert.That(hero.Y, Is.EqualTo(game.Ground(hero.X, hero.Z)));
+        if (mounted)
+            Assert.That(hero.Mount, Is.SameAs(body));
         Assert.That(game.Lives, Is.EqualTo(2));
     }
 
@@ -3358,6 +3369,7 @@ public class GoldenAxeGameplayTests
             Assert.That(second.WaitingUnderMound, Is.EqualTo(tick < 256));
             Assert.That(last.WaitingUnderMound, Is.True);
             Assert.That(longmoan.StateTicks, Is.Zero);
+            Assert.That(ArcadeRenderer.ActorFade(game, longmoan), Is.Zero);
         }
         Assert.That(first.State, Is.Not.EqualTo(FighterState.Emerging));
         Assert.That(second.Vulnerable, Is.False);
@@ -3368,6 +3380,7 @@ public class GoldenAxeGameplayTests
         {
             game.Tick(default);
             Assert.That(longmoan.SpawnParameter, Is.Zero);
+            Assert.That(ArcadeRenderer.ActorFade(game, longmoan), Is.Positive);
             Assert.That(longmoan.State == FighterState.Entering, Is.EqualTo(tick < 60));
         }
         first.SetState(FighterState.Petrified);
@@ -3478,8 +3491,7 @@ public class GoldenAxeGameplayTests
         Assert.That(controller.Read(game).X, Is.EqualTo(1), "Resume advancing when the route unlocks.");
         // Stay behind the scrolling threshold so the next wave cannot hide the prompt.
         body.X = game.Progress + 80;
-        while (game.TickCount % 60 != 0)
-            game.Tick(default);
+        Assert.That(game.GoVisible, Is.True);
         Assert.That(game.CanAdvance, Is.True, "Keep the route clear while checking the prompt.");
         var screen = new PixelScreenData(320, 224, data.Palette);
         var renderer = new ArcadeRenderer(data);
@@ -3509,6 +3521,12 @@ public class GoldenAxeGameplayTests
         for (var tick = 0; tick < 60; tick++)
             game.Tick(default);
         Assert.That(goPans.Single(), Is.InRange(0.6f, 0.7f));
+        for (var tick = 0; tick < 180; tick++)
+        {
+            game.Tick(default);
+            Assert.That(game.GoVisible, Is.False);
+        }
+        Assert.That(goPans, Has.Count.EqualTo(1), "Only the second flash sounds after the first is drawn.");
     }
 
     [TestCase(0, 4511, 0xa342, 0xa0ac)]

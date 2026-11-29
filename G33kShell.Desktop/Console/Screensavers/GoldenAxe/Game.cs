@@ -73,6 +73,7 @@ internal sealed class Game
     private int m_spawnIndex;
     private int m_stopIndex;
     private int m_clearTicks;
+    private int m_goTicks;
     private int m_magicPeak;
     private int? m_surfStartTick;
     private int? m_forestPaletteStartTick;
@@ -280,10 +281,11 @@ internal sealed class Game
             m_bossMusicFadeStart ??= TickCount;
         if (!IsCamp && Boss && BossPaletteTick < 0)
             BossPaletteTick = TickCount;
-        var showGo = Opening == null && MagicTick < 0 && TickCount % 60 < 30 && CanAdvance;
-        if (showGo && !GoVisible)
-            PlaySound?.Invoke(ArcadeSound.Go, 0.64f); // The GO arrow sits on the right of the HUD.
-        GoVisible = showGo;
+        var routeOpen = Opening == null && CanAdvance;
+        GoVisible = routeOpen && MagicTick < 0 && (m_goTicks < 30 || m_goTicks is >= 60 and < 90);
+        if (GoVisible && m_goTicks is 0 or 60)
+            PlaySound?.Invoke(ArcadeSound.Go, 0.64f);
+        m_goTicks = routeOpen ? Math.Min(m_goTicks + 1, 90) : 0;
         ViewCamera.Tick(this, m_data);
     }
 
@@ -1475,7 +1477,10 @@ internal sealed class Game
                 }
                 return;
             case FighterState.Dashing:
-                var advancing = actor.StateTicks <= (actor == Hero ? HeroBargeTravelTicks : 17);
+                var playerBarge = actor == Hero || actor.Rider == Hero;
+                var travelTicks = playerBarge ? HeroBargeTravelTicks : 17;
+                var advancing = actor.StateTicks <= travelTicks;
+                var ridingOnGround = actor.IsMount && actor.Y == Ground(actor.X, actor.Z);
                 Move(actor, advancing ? actor.Facing * BargeSpeed : 0, 0);
                 if (actor.IsMount)
                 {
@@ -1483,20 +1488,25 @@ internal sealed class Game
                     // This is a native presentation choice pending mounted-charge MAME verification.
                     if (actor.Moves.Jump == 0)
                         actor.Animation.Tick();
-                    else if (actor.StateTicks == 18)
+                    else if (actor.StateTicks == travelTicks + 1)
                         actor.Animation.Play(actor.Moves.Idle);
                     var chargeFloor = Ground(actor.X, actor.Z);
-                    if (chargeFloor - actor.Y > 12)
+                    if (ridingOnGround && chargeFloor - actor.Y > 12)
                     {
-                        actor.Vy = 0;
-                        actor.SetState(FighterState.Falling, actor.Moves.Walk);
-                        return;
+                        if (playerBarge && chargeFloor >= 5248)
+                            actor.Vy = -2.6;
+                        else
+                        {
+                            actor.Vy = 0;
+                            actor.SetState(FighterState.Falling, actor.Moves.Walk);
+                            return;
+                        }
                     }
                 }
                 actor.Y += actor.Vy;
                 actor.Vy += 0.25;
                 var dashFloor = Ground(actor.X, actor.Z);
-                if (actor == Hero && dashFloor >= 5248)
+                if (playerBarge && dashFloor >= 5248)
                 {
                     if (FellIntoPit(actor))
                         return;
@@ -1597,7 +1607,8 @@ internal sealed class Game
             actor.Facing = Math.Sign(input.X);
         if (input.Attack && actor.Moves.Attacks.Length > 0)
         {
-            if (actor.IsMount && actor.Rider != null && input.Run && Math.Abs(actor.Vx) >= 3)
+            if (actor.IsMount && actor.Rider != null && input.Run &&
+                (actor.Rider == Hero ? input.X != 0 && input.Z == 0 : Math.Abs(actor.Vx) >= 3))
             {
                 actor.Vy = 0;
                 actor.Connected = false;
@@ -2045,7 +2056,7 @@ internal sealed class Game
     private void Move(Fighter actor, double dx, double dz, bool followOverPit = false)
     {
         var airborne = actor.State is FighterState.Jumping or FighterState.Falling ||
-            actor == Hero && actor.State == FighterState.Dashing;
+            (actor == Hero || actor.Rider == Hero) && actor.State == FighterState.Dashing;
         var canEnterPit = airborne || !IsCamp && actor.IsFree && (actor == Hero || actor.Rider == Hero || followOverPit);
         var next = Ground(actor.X + dx + Math.Sign(dx) * 8, actor.Z);
         if (next >= actor.Y - 12 && (next < 5248 || canEnterPit))
