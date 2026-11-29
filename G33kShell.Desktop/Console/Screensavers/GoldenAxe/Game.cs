@@ -1701,9 +1701,16 @@ internal sealed class Game
             actor.Animation.Tick();
         }
         else if (actor.State != FighterState.Idle)
-            actor.SetState(FighterState.Idle, actor.Moves.Idle);
-        else if (actor.IsEnemy && actor.Animation.Address == actor.Moves.Idle)
+        {
+            // Pursuers briefly stop as they match the hero's pace. Preserve their stride across a one-tick pause.
+            var pauseStride = actor.IsEnemy && actor.State == FighterState.Walking;
+            actor.SetState(FighterState.Idle, pauseStride ? 0 : actor.Moves.Idle);
+        }
+        else if (actor.IsEnemy)
+        {
+            actor.Animation.Play(actor.Moves.Idle);
             actor.Animation.Tick();
+        }
         var floor = Ground(actor.X, actor.Z);
         if (floor - actor.Y > 12)
         {
