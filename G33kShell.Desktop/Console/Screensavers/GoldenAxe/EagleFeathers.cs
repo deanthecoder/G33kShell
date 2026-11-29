@@ -16,20 +16,20 @@ namespace G33kShell.Desktop.Console.Screensavers.GoldenAxe;
 /// Samples drifting feathers from the original sprite atlas without adding combat actors.
 /// </summary>
 /// <remarks>
-/// Motion and palette selection approximate the arcade effect. Simulation ticks keep
-/// animation deterministic and independent of rendering frequency.
+/// The set-6 routine at $B168 selects animation $CC60 and palette $6E.
+/// Motion is sampled from simulation ticks.
 /// </remarks>
 internal static class EagleFeathers
 {
-    public const int Palette = 0x87;
-    public const int Frame = 1042;
+    public const int Palette = 0x6e;
+    public const int Frame = 592;
     public const int Count = 8;
     private const int SlowCount = 5;
     public const int StartProgress = 4674;
 
     public static bool IsVisible(Game game) => game.AreaIndex == 3 && !game.IsCamp && game.Progress >= StartProgress;
 
-    public static (int Frame, double X, double Y, bool Flip) Sample(int index, int tick, double cameraX)
+    public static (double X, double Y) Sample(int index, int tick, double cameraX)
     {
         var fast = index >= SlowCount;
         var speed = ((fast ? 2.4 : 1.3) + index % 3 * 0.3) * 3;
@@ -37,6 +37,6 @@ internal static class EagleFeathers
         var travel = index * 67.0 - tick * speed + cameraX * (fast ? 0.55 : 0.25);
         var x = (travel % span + span) % span - 48;
         var y = 66 + index * 37 % 120 + Math.Sin(tick * 0.045 + index * 1.7) * 8;
-        return (Frame, x, y, index % 3 == 0);
+        return (x, y);
     }
 }

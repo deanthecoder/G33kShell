@@ -50,6 +50,7 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
     private AnimatedTitle m_animatedTitle;
     private Rgb[] m_titlePalette;
     private int m_titleTicks;
+    private int m_backToTitle;
     private HeroSelection m_selection;
     private Rgb[] m_selectionPalette;
     private bool m_fadeInTitle;
@@ -72,6 +73,14 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
         return fadeTicks < duration ? Math.Clamp(fadeTicks * 30 / duration, 0, 30) : Math.Min(30, game.TickCount);
     }
     public bool IsInteractive => HasSwitch("play");
+    public bool TryHandleEscape()
+    {
+        if (m_introTicks > 0 || m_titleTicks > 0 || m_selection == null)
+            return false;
+        Interlocked.Exchange(ref m_backToTitle, 1);
+        return true;
+    }
+
     public void SetKey(Key key, bool down) => m_keyboard.SetKey(key, down);
     public void ClearInput() => m_keyboard.Clear();
 
@@ -130,6 +139,7 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
         m_audio = HasSwitch("sfx") ? ArcadeAudio.TryOpen() : null;
         StartCycle();
         m_pause = new PauseScreen();
+        Interlocked.Exchange(ref m_backToTitle, 0);
         m_lastTime = Time;
         m_accumulator = 0;
         StartPixelScreen(ArcadeData.Width, ArcadeData.Height, reduceCrtGlow: HasSwitch("color"));
@@ -142,6 +152,13 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
         var now = Time;
         var elapsed = now - m_lastTime;
         m_lastTime = now;
+        if (Interlocked.Exchange(ref m_backToTitle, 0) != 0)
+        {
+            ClearInput();
+            m_accumulator = 0;
+            StartCycle();
+            elapsed = 0;
+        }
         if (m_keyboard.TakePausePress() && CanPause)
         {
             m_pause.Toggle(m_game, m_map != null);

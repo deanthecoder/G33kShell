@@ -390,8 +390,17 @@ internal sealed class ArcadeData
         for (var i = 1; i < 15; i++) Count(SpriteColors[p][i], 500);
         Count(0, 10000);
         Count(0xffffff, 10000);
-        // Keep the arcade lives color exact within the 256-color palette.
-        Palette = Quantize(histogram, StaticPaletteCount - 1);
+        // Reserve exact pens for the seven eagle-feather shades and the yellow lives digit.
+        ReadOnlySpan<int> featherColors = AreaIndex == 3 ? SpriteColors[EagleFeathers.Palette].AsSpan(1, 7) : [];
+        foreach (var color in featherColors)
+            histogram.Remove(color);
+        var quantizedCount = StaticPaletteCount - 1 - featherColors.Length;
+        Palette = Quantize(histogram, quantizedCount);
+        for (var i = 0; i < featherColors.Length; i++)
+        {
+            var color = featherColors[i];
+            Palette[quantizedCount + i] = new Rgb((byte)(color >> 16), (byte)(color >> 8), (byte)color);
+        }
         Palette[StaticPaletteCount - 1] = new Rgb(255, 203, 0);
         var cache = new Dictionary<int, byte>();
         byte Map(int rgb)

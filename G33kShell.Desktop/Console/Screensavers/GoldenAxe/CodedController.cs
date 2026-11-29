@@ -85,13 +85,13 @@ internal sealed class CodedController(bool usePlunges = true)
             return new GameInput(Magic: true);
         if (hero.IsFree && AvoidCrowd(game, hero) is { } escape)
             return escape;
-        var item = game.Actors.Where(a => !a.IsGone && (a.Kind == ActorKind.Potion && needsMagic || a.Kind == ActorKind.Food && needsFood))
+        var item = game.Actors.Where(a => !a.IsGone && (a.Kind is ActorKind.Potion or ActorKind.CampPotion && needsMagic || a.Kind == ActorKind.Food && needsFood))
             .Where(a => game.IsCamp || a.Kind == ActorKind.Food || !game.CanAdvance
                 ? game.ProjectView(a.X, a.Z, a.Y).X is >= 12 and <= 305
                 : a.X >= game.Progress && Math.Abs(a.X - hero.X) < 100)
             .OrderBy(a => a.Kind == ActorKind.Food && needsFood ? 0 : 1)
             .ThenBy(a => Math.Abs(a.X - hero.X) + Math.Abs(a.Z - hero.Z) * 3).FirstOrDefault();
-        if (needsFood && target?.FoodThief == true && item?.Kind == ActorKind.Potion)
+        if (needsFood && target?.FoodThief == true && item?.Kind is ActorKind.Potion or ActorKind.CampPotion)
             item = null;
         if (item == null && !hasCloseThreat && ApproachLooseMount(game, hero) is { } mountInput)
             return mountInput;

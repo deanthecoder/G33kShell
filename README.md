@@ -28,7 +28,7 @@ Choose Ax Battler, Tyris Flare or Gilius Thunderhead and fight your way to Death
 | `screensaver goldenaxe_color` | Watch the heroes play in colour. |
 | `screensaver goldenaxe_play_color_sfx` | Take control with arcade music and sound effects. |
 
-Leave off `_color` to use your terminal’s monochrome palette. Sound is off by default. In play mode, use the **arrow keys** to move, **Ctrl** to attack, **Space** to jump and **Tab** for magic. **P** pauses or resumes. Double-tap left or right to run. **Escape** returns to the shell.
+Leave off `_color` to use your terminal’s monochrome palette. Sound is off by default. In play mode, use the **arrow keys** to move, **Ctrl** to attack, **Space** to jump and **Tab** for magic. **P** pauses or resumes. Double-tap left or right to run. **Escape** backs out of hero selection to the title. During play it returns to the shell.
 
 ## Screensavers
 

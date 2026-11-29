@@ -1408,8 +1408,10 @@ public class GoldenAxeGameplayTests
         var feather = EagleFeathers.Sample(0, game.TickCount, game.CameraX);
         var later = EagleFeathers.Sample(0, game.TickCount + 10, game.CameraX);
         Assert.That(later.X, Is.LessThan(feather.X), "Wind should carry feathers to the left.");
-        Assert.That(feather.Frame, Is.EqualTo(1042), "Use the feather identified in the MAME reference.");
-        Assert.That(later.Frame, Is.EqualTo(1042), "The drifting feather keeps its original sprite.");
+        Assert.That(EagleFeathers.Frame, Is.EqualTo(592));
+        int[] capturedColors = [0xa58c73, 0x947b63, 0x846b52, 0x7b634a, 0x735a42, 0x63523a, 0x524a31];
+        var colors = data.SpritePalette[EagleFeathers.Palette].Skip(1).Take(7).Select(index => data.Palette[index]);
+        Assert.That(colors.Select(c => c.R << 16 | c.G << 8 | c.B), Is.EqualTo(capturedColors));
 
         var renderer = new ArcadeRenderer(data);
         var screen = new PixelScreenData(320, 224, data.Palette);
@@ -2216,6 +2218,28 @@ public class GoldenAxeGameplayTests
         Assert.That(game.Actors.Any(a => a.Kind == ActorKind.Potion), Is.True);
     }
 
+    [Test]
+    public void FullMagicIsSplitBetweenTheHudAndTheBedsideJars()
+    {
+        var game = new Game(m_areas[1], random: new Random(0));
+        var full = game.Character.PotionCapacity;
+        typeof(Game).GetProperty(nameof(Game.Potions))!.SetValue(game, full);
+        typeof(Game).GetProperty(nameof(Game.Complete))!.SetValue(game, true);
+        game.StartCamp();
+
+        var jars = game.Actors.Count(a => a.Kind == ActorKind.CampPotion);
+        Assert.That(jars, Is.InRange(1, 3));
+        Assert.That(game.Potions, Is.EqualTo(full - jars));
+        while (game.Camp.Ticks < 150)
+            game.Tick(default);
+        var thief = game.Actors.Single(a => a.Kind == ActorKind.Thief && !a.FoodThief);
+        var originalLoot = thief.Items;
+        while (game.Hero.State == FighterState.Sleeping && game.Camp.Ticks < 450)
+            game.Tick(default);
+        Assert.That(thief.Items, Is.EqualTo(originalLoot + jars));
+        Assert.That(game.Potions, Is.EqualTo(full - jars), "The theft must not debit the HUD a second time.");
+    }
+
     [TestCase(0)]
     [TestCase(1)]
     [TestCase(2)]
@@ -2236,7 +2260,7 @@ public class GoldenAxeGameplayTests
         Assert.That(game.Hero.Animation.Current.Frame, Is.EqualTo(830 + character));
         Assert.That(game.Hero.Health, Is.EqualTo(16));
         var jar = game.Actors.Single(a => a.Kind == ActorKind.CampPotion);
-        Assert.That(game.Potions, Is.EqualTo(1), "The visible camp jar still belongs to the sleeping hero.");
+        Assert.That(game.Potions, Is.Zero, "The jar beside the sleeper is no longer in the magic meter.");
         var sleepingX = game.Hero.X;
         for (var tick = 0; tick < 150; tick++)
             game.Tick(new GameInput(1, Attack: true));
@@ -2245,7 +2269,7 @@ public class GoldenAxeGameplayTests
         Assert.That(game.Actors.Single(a => a.Kind == ActorKind.CampPotion), Is.SameAs(jar), "Waking must not create another jar.");
         var thief = game.Actors.Single(a => a.Kind == ActorKind.Thief && !a.FoodThief);
         var carried = thief.Items;
-        while (game.Potions > 0 && game.Camp.Ticks < 450)
+        while (!jar.IsGone && game.Camp.Ticks < 450)
         {
             Assert.That(game.Hero.State, Is.EqualTo(FighterState.Sleeping), "Let the thief reach the potion before waking.");
             game.Tick(default);

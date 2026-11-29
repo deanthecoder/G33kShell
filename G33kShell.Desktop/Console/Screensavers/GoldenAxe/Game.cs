@@ -220,7 +220,9 @@ internal sealed class Game
         if (!Complete || IsCamp || AreaIndex == ArcadeData.AreaCount - 1)
             return;
         CameraX = 4096 - 7 - m_data.Stops[^1];
-        Camp = new CampRound(this, m_data);
+        var bedsidePotions = Potions <= 1 ? Potions : m_random.Next(1, Math.Min(3, Potions) + 1);
+        Potions -= bedsidePotions;
+        Camp = new CampRound(this, m_data, bedsidePotions);
         Complete = false;
         TickCount = 0;
         GoVisible = false;
@@ -2500,12 +2502,12 @@ internal sealed class Game
 
     private void UpdateProp(Fighter actor)
     {
-        if (actor.Kind is ActorKind.Campfire or ActorKind.CampPotion)
+        if (actor.Kind == ActorKind.Campfire || actor.Kind == ActorKind.CampPotion && Hero.State == FighterState.Sleeping)
         {
             actor.Animation.Tick();
             return;
         }
-        if (actor.Kind is ActorKind.Potion or ActorKind.Food)
+        if (actor.Kind is ActorKind.Potion or ActorKind.CampPotion or ActorKind.Food)
         {
             var persistentPickup = !IsCamp || actor.Kind == ActorKind.Food;
             actor.Y += actor.Vy;
@@ -2601,7 +2603,7 @@ internal sealed class Game
                 actor.Facing = Project(actor.X, actor.Z, actor.Y).X < 160 ? -1 : 1;
                 actor.SetState(FighterState.Fleeing, Moves.ThiefEmptyRun);
             }
-            var jar = IsCamp && !actor.FoodThief && actor.Items > 0
+            var jar = IsCamp && Hero.State == FighterState.Sleeping && !actor.FoodThief && actor.Items > 0
                 ? Actors.FirstOrDefault(a => a.Kind == ActorKind.CampPotion && !a.IsGone) : null;
             if (IsCamp && !actor.Entered && actor.Items > 0)
             {
@@ -2623,7 +2625,6 @@ internal sealed class Game
                 {
                     EmitSound(ArcadeSound.Pickup, actor);
                     FadePickup(jar);
-                    Potions = Math.Max(0, Potions - 1);
                     actor.Items++;
                 }
             }

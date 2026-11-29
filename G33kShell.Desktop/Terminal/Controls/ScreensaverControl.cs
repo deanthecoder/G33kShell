@@ -29,6 +29,7 @@ public class ScreensaverControl : Visual
     private readonly int m_timeToSleepSecs;
     private WindowManager m_windowManager;
     private TopLevel m_topLevel;
+    private bool m_escapeConsumed;
     private int m_secondsUntilDisplay;
     private Task m_periodicTask;
     private CancellationTokenSource m_periodicTokenSource;
@@ -216,6 +217,11 @@ public class ScreensaverControl : Visual
         e.Handled = true;
         if (e.Key == Key.Escape)
         {
+            if (m_escapeConsumed)
+                return;
+            m_escapeConsumed = interactive.TryHandleEscape();
+            if (m_escapeConsumed)
+                return;
             interactive.ClearInput();
             ResetTimer();
         }
@@ -225,6 +231,8 @@ public class ScreensaverControl : Visual
 
     private void OnInteractiveKeyUp(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape)
+            m_escapeConsumed = false;
         var interactive = ActiveInteractive;
         if (interactive == null)
             return;
@@ -232,7 +240,11 @@ public class ScreensaverControl : Visual
         interactive.SetKey(e.Key, false);
     }
 
-    private void OnWindowDeactivated(object sender, EventArgs e) => ActiveInteractive?.ClearInput();
+    private void OnWindowDeactivated(object sender, EventArgs e)
+    {
+        m_escapeConsumed = false;
+        ActiveInteractive?.ClearInput();
+    }
     private void OnTopLevelKeyDown(object sender, KeyEventArgs e) =>
         ResetTimer();
 

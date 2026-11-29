@@ -1436,7 +1436,7 @@ internal sealed class ArcadeRenderer
         for (var i = 0; i < EagleFeathers.Count; i++)
         {
             var feather = EagleFeathers.Sample(i, game.TickCount, game.ViewCamera.X);
-            Sprite(screen, feather.Frame, EagleFeathers.Palette, feather.X, feather.Y, feather.Flip, divisor: 2);
+            Sprite(screen, EagleFeathers.Frame, EagleFeathers.Palette, feather.X, feather.Y, flip: true, flipY: true);
         }
     }
 

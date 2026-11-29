@@ -11,11 +11,12 @@ namespace G33kShell.Desktop.Console.Screensavers;
 /// Receives keyboard input while a screensaver is being played interactively.
 /// </summary>
 /// <remarks>
-/// The host consumes input before the console and reserves Escape for dismissal.
+/// The host consumes input before the console and uses Escape for dismissal unless the current screen handles it.
 /// </remarks>
 public interface IInteractiveScreensaver
 {
     bool IsInteractive { get; }
+    bool TryHandleEscape() => false;
     void SetKey(Key key, bool down);
     void ClearInput();
 }

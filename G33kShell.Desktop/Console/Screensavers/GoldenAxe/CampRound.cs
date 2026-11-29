@@ -22,7 +22,7 @@ internal sealed class CampRound
     internal const int ClearHoldTicks = 150;
     private readonly Game m_game;
     private readonly ArcadeData m_data;
-    private readonly int m_startingPotions;
+    private readonly int m_bedsidePotions;
     private readonly (double X, double Z) m_frogOrigin;
     private int m_frogExitDirection;
     private (int Tick, double X, double Z, double Ground)? m_frogTakeoff;
@@ -33,11 +33,11 @@ internal sealed class CampRound
     public int DepthOffset { get; }
     public bool Complete { get; private set; }
 
-    public CampRound(Game game, ArcadeData data)
+    public CampRound(Game game, ArcadeData data, int bedsidePotions)
     {
         m_game = game;
         m_data = data;
-        m_startingPotions = game.Potions;
+        m_bedsidePotions = bedsidePotions;
         var hero = game.Hero;
         game.Actors.RemoveAll(a => a != hero);
         hero.Mount = hero.Victim = hero.HeldBy = null;
@@ -60,10 +60,9 @@ internal sealed class CampRound
         var fireX = hero.X + 24;
         var fire = game.Add(ActorKind.Campfire, Moves.Thief, 0x45, 1, fireX, game.FindFloor(fireX, hero.Z + 2));
         fire.Animation.Play(0x18aa6);
-        // These jars represent carried potions; only a successful theft removes one.
-        for (var i = 0; i < Math.Min(2, game.Potions); i++)
+        for (var i = 0; i < bedsidePotions; i++)
         {
-            var jar = game.Add(ActorKind.CampPotion, Moves.Thief, 0x4a, 1, hero.X - 28 + i * 12, hero.Z + 4);
+            var jar = game.Add(ActorKind.CampPotion, Moves.Thief, 0x4a, 1, hero.X - 28 + (i - (bedsidePotions - 1) / 2.0) * 12, hero.Z + 4);
             jar.Animation.Play(0x1870a);
         }
     }
@@ -135,8 +134,9 @@ internal sealed class CampRound
                 m_game.Spawn(spawn);
         }
         if (hero.State == FighterState.Sleeping && m_wakeTick == 0 &&
-            (m_game.Potions < m_startingPotions || m_startingPotions == 0 && m_game.Actors.Any(a =>
-                a.Kind == ActorKind.Thief && Math.Abs(a.X - hero.X) < 40 && Math.Abs(a.Z - hero.Z) < 12)))
+            (m_bedsidePotions > 0
+                ? m_game.Actors.Count(a => a.Kind == ActorKind.CampPotion && !a.IsGone) < m_bedsidePotions
+                : m_game.Actors.Any(a => a.Kind == ActorKind.Thief && Math.Abs(a.X - hero.X) < 40 && Math.Abs(a.Z - hero.Z) < 12)))
             m_wakeTick = Ticks + 20;
         // Wake shortly after the theft, or when a thief approaches an empty-handed hero.
         // Keep a deadline in case terrain prevents the thieves from reaching camp.
@@ -148,7 +148,7 @@ internal sealed class CampRound
     {
         UpdateFrog();
         if (m_clearedAt == null && Ticks > 400 && !m_game.Actors.Any(a => a.Kind == ActorKind.Thief && !a.IsGone) &&
-            (Ticks >= 1300 || !m_game.Actors.Any(a => !a.IsGone && a.Kind is ActorKind.Potion or ActorKind.Food)))
+            (Ticks >= 1300 || !m_game.Actors.Any(a => !a.IsGone && a.Kind is ActorKind.Potion or ActorKind.CampPotion or ActorKind.Food)))
             m_clearedAt = Ticks;
 
         Complete = Ticks - m_clearedAt >= ClearHoldTicks;
