@@ -322,7 +322,7 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
         LoadArea((stage - 1) / 2);
         int hero = Settings.Instance.GoldenAxeCharacter;
         StartGame(stage, hero);
-        m_selection = HeroSelection.Load(m_data, hero, demo: !IsInteractive);
+        m_selection = HeroSelection.Load(m_data, hero, demo: !IsInteractive, playSound: m_game.PlaySound);
         m_selectionPalette = null;
         Interlocked.Exchange(ref m_requestedCharacter, -1);
         m_endTicks = 0;

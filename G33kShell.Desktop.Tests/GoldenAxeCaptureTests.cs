@@ -217,12 +217,12 @@ public sealed class GoldenAxeCaptureTests
         var screen = new PixelScreenData(ArcadeData.Width, ArcadeData.Height, selection.Palette);
         var pixels = new int[screen.Pixels.Length];
         using var output = File.Create(path);
-        for (int tick = 0; tick <= 272; tick++)
+        for (int tick = 0; tick <= 273; tick++)
         {
             bool confirmed = selection.Tick(new GameInput(X: tick is 32 or 112 or 192 ? 1 : 0, AdvanceDialogue: tick == 272));
             if (tick is 100 or 180 or 260)
                 Assert.That(selection.Hero, Is.EqualTo(tick == 100 ? 2 : tick == 180 ? 1 : 0));
-            Assert.That(confirmed, Is.EqualTo(tick == 272));
+            Assert.That(confirmed, Is.EqualTo(tick == 273));
             if (tick % 2 != 0)
                 continue;
             selection.Draw(screen, selection.Palette);

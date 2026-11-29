@@ -155,3 +155,7 @@ respectively once their X is within camera progress + 0x120 (0x9adc).
 Death Adder's axe animation 0x36080 sends BF once per revolution, then 4B as
 it embeds (0x35924). His floor lightning reuses B9 on trail creation and BA
 on impact (0x3558e and 0x355e8).
+
+Set-6 hero selection queues 9E and 9F when attack confirms the hero (callers
+0x2468 and 0x241c). The sound CPU receives them on consecutive video frames,
+9E first for Ax and 9F first for Tyris and Gilius. Rotation alone is silent.

@@ -17,20 +17,22 @@ internal sealed class HeroSelection
     private readonly int m_demoHero;
     private int m_target, m_previousDirection, m_age;
     private double m_position;
-    private bool m_confirmed;
+    private readonly Action<ArcadeSound, float> m_playSound;
+    private int m_confirmTicks;
 
     internal int Hero => (m_target % 3 + 3) % 3;
     internal Rgb[] Palette => m_skull.Palette;
 
-    internal static HeroSelection Load(ArcadeData data, int hero, bool demo)
+    internal static HeroSelection Load(ArcadeData data, int hero, bool demo, Action<ArcadeSound, float> playSound = null)
     {
         var skull = ArcadeTitleCard.Load("select.png", 256);
-        return skull == null ? null : new HeroSelection(data, skull, Math.Clamp(hero, 0, 2), demo);
+        return skull == null ? null : new HeroSelection(data, skull, Math.Clamp(hero, 0, 2), demo, playSound);
     }
 
-    private HeroSelection(ArcadeData data, ArcadeTitleCard skull, int hero, bool demo)
+    private HeroSelection(ArcadeData data, ArcadeTitleCard skull, int hero, bool demo, Action<ArcadeSound, float> playSound)
     {
         m_data = data;
+        m_playSound = playSound;
         m_skull = skull;
         m_demoHero = demo ? hero : -1;
         m_target = demo ? (hero + 1) % 3 : hero;
@@ -51,7 +53,7 @@ internal sealed class HeroSelection
     internal bool Tick(GameInput input, int requestedHero = -1)
     {
         m_age++;
-        if (!m_confirmed)
+        if (m_confirmTicks == 0)
         {
             var direction = input.X;
             if (m_demoHero >= 0 && m_age == 36)
@@ -64,13 +66,23 @@ internal sealed class HeroSelection
             else if (direction != 0 && direction != m_previousDirection)
                 m_target -= direction;
             m_previousDirection = direction;
-            m_confirmed = input.AdvanceDialogue || m_demoHero >= 0 && m_age >= 146;
+            if (input.AdvanceDialogue || m_demoHero >= 0 && m_age >= 146)
+            {
+                // The set-6 sound latch receives these commands on consecutive frames.
+                m_playSound?.Invoke(Hero == 0 ? ArcadeSound.SpellCharge : ArcadeSound.FireballImpact, 0.5f);
+                m_confirmTicks = 1;
+            }
+        }
+        else if (m_confirmTicks == 1)
+        {
+            m_playSound?.Invoke(Hero == 0 ? ArcadeSound.FireballImpact : ArcadeSound.SpellCharge, 0.5f);
+            m_confirmTicks++;
         }
         // One 120-degree turn takes about sixty set-6 video ticks.
         m_position += Math.Clamp(m_target - m_position, -1.0 / 60, 1.0 / 60);
         if (Math.Abs(m_target - m_position) < 1e-7)
             m_position = m_target;
-        return m_confirmed && m_position == m_target;
+        return m_confirmTicks == 2 && m_position == m_target;
     }
 
     internal void Draw(PixelScreenData screen, Rgb[] palette)

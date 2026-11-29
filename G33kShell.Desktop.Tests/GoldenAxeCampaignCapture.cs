@@ -100,7 +100,7 @@ public sealed class GoldenAxeCampaignCapture
             }
             FinishTick(0xc5, 1);
         }
-        var selection = HeroSelection.Load(data, hero, demo: true);
+        var selection = HeroSelection.Load(data, hero, demo: true, playSound: RecordSound);
         while (selection != null && !selection.Tick(default))
         {
             if (m_tick % 2 == 0)
@@ -118,7 +118,7 @@ public sealed class GoldenAxeCampaignCapture
             if (data.AreaIndex != 0)
                 game = game.ContinueIn(data);
             if (record)
-                game.PlaySound = (sound, pan) => m_audio.WriteLine(FormattableString.Invariant($"{m_tick} s {(int)sound} {ArcadeAudio.EffectVolume:R} {pan:R}"));
+                game.PlaySound = RecordSound;
             var renderer = record ? new ArcadeRenderer(data) : null;
             var palettes = record ? GoldenAxeCanvas.CreateFadePalettes(data.Palette, data.Black) : null;
             while (true)
@@ -158,6 +158,9 @@ public sealed class GoldenAxeCampaignCapture
         }
         return true;
     }
+
+    private void RecordSound(ArcadeSound sound, float pan) =>
+        m_audio.WriteLine(FormattableString.Invariant($"{m_tick} s {(int)sound} {ArcadeAudio.EffectVolume:R} {pan:R}"));
 
     private void FinishTick(int music, float volume)
     {
