@@ -25,7 +25,7 @@ public class GoldenAxeInputTests
         keyboard.SetKey(Key.Left, true);
         keyboard.SetKey(Key.Up, true);
         keyboard.SetKey(Key.LeftCtrl, true);
-        Assert.That(keyboard.Read(), Is.EqualTo(new GameInput(-1, -1, Attack: true)));
+        Assert.That(keyboard.Read(), Is.EqualTo(new GameInput(-1, -1, Attack: true, AdvanceDialogue: true)));
         Assert.That(keyboard.Read(), Is.EqualTo(new GameInput(-1, -1, Attack: true)));
         keyboard.SetKey(Key.LeftCtrl, false);
         Assert.That(keyboard.Read().Attack, Is.False);
@@ -47,6 +47,18 @@ public class GoldenAxeInputTests
         keyboard.SetKey(Key.Space, true);
         Assert.That(keyboard.Read().Jump, Is.True);
         keyboard.Clear();
+        Assert.That(keyboard.Read(), Is.EqualTo(default(GameInput)));
+    }
+
+    [Test]
+    public void ShiftSpaceRequestsDismountInsteadOfJump()
+    {
+        var keyboard = new KeyboardController();
+        keyboard.SetKey(Key.LeftShift, true);
+        keyboard.SetKey(Key.Space, true);
+        keyboard.SetKey(Key.Space, false);
+        keyboard.SetKey(Key.LeftShift, false);
+        Assert.That(keyboard.Read(), Is.EqualTo(new GameInput(Dismount: true)));
         Assert.That(keyboard.Read(), Is.EqualTo(default(GameInput)));
     }
 }

@@ -23,6 +23,7 @@ internal enum ActorKind
     RedDragon,
     Fireball,
     Lightning,
+    LightningCharge,
     Knight,
     Flame,
     Amazon,
@@ -31,5 +32,6 @@ internal enum ActorKind
     CampPotion,
     Campfire,
     Skeleton,
-    DeathAdder
+    DeathAdder,
+    BodyPile
 }

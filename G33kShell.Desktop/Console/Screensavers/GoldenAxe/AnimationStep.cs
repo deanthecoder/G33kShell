@@ -16,4 +16,7 @@ namespace G33kShell.Desktop.Console.Screensavers.GoldenAxe;
 /// <remarks>
 /// Values retain the original extracted arcade data format.
 /// </remarks>
-internal record AnimationStep(int Frame, int Duration, int Flags, int Dx, int Dy, int[] Body);
+internal record AnimationStep(int Frame, int Duration, int Flags, int Dx, int Dy, int[] Body)
+{
+    public (int Frame, bool Flip, int Dx, int Dy)? EnemySwipe { get; init; }
+}

@@ -50,8 +50,8 @@ public class FindCommandTests
 
         Assert.That(await command.RunCommand(state), Is.True);
 
-        var results = state.CliPrompt.TextWithoutPrefix
-            .Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        var results = state.CliPrompt.TextWithoutPrefix.ReplaceLineEndings("\n")
+            .Split('\n', StringSplitOptions.RemoveEmptyEntries);
         var expected = new[]
             {
                 Path.Combine(m_testDirectory.FullName, "zeta.cs"),
