@@ -16,7 +16,7 @@ internal sealed class HeroSelection
     private readonly ArcadeTitleCard m_skull;
     private readonly ArcadeData m_data;
     private readonly byte[][] m_pens;
-    private readonly int m_demoHero;
+    private readonly bool m_demo;
     private int m_target, m_previousDirection, m_age;
     private double m_position;
     private readonly Action<ArcadeSound, float> m_playSound;
@@ -37,7 +37,7 @@ internal sealed class HeroSelection
         m_data = data;
         m_playSound = playSound;
         m_skull = skull;
-        m_demoHero = demo ? hero : -1;
+        m_demo = demo;
         m_target = demo ? (hero + 1) % 3 : hero;
         m_position = m_target;
         int count = skull.Pixels.Max() + 1;
@@ -53,23 +53,17 @@ internal sealed class HeroSelection
             .Select(c => Pen(new Rgb((byte)(c >> 16), (byte)(c >> 8), (byte)c))).ToArray()).ToArray();
     }
 
-    internal bool Tick(GameInput input, int requestedHero = -1)
+    internal bool Tick(GameInput input)
     {
         m_age++;
         if (m_confirmTicks == 0)
         {
-            var direction = input.X;
-            if (m_demoHero >= 0 && m_age == 36)
-                requestedHero = m_demoHero;
-            if (requestedHero >= 0)
-            {
-                var delta = (requestedHero - Hero + 3) % 3;
-                m_target += delta == 2 ? -1 : delta;
-            }
-            else if (direction != 0 && direction != m_previousDirection)
+            // The demo turns the carousel once to bring its chosen hero to the front.
+            var direction = m_demo && m_age == 36 ? 1 : input.X;
+            if (direction != 0 && direction != m_previousDirection)
                 m_target -= direction;
             m_previousDirection = direction;
-            if (input.AdvanceDialogue || m_demoHero >= 0 && m_age >= 146)
+            if (input.AdvanceDialogue || m_demo && m_age >= 146)
             {
                 // The set-6 sound latch receives these commands on consecutive frames.
                 m_playSound?.Invoke(Hero == 0 ? ArcadeSound.SpellCharge : ArcadeSound.FireballImpact, 0.5f);

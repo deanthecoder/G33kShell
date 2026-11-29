@@ -74,7 +74,6 @@ internal sealed class Game
     private int m_stopIndex;
     private int m_clearTicks;
     private int m_magicPeak;
-    private int m_pendingHero = -1;
     private int? m_surfStartTick;
     private int? m_forestPaletteStartTick;
     private int? m_eagleSunsetStartTick;
@@ -102,7 +101,7 @@ internal sealed class Game
     }
 
     public ForestOpening Opening { get; private set; }
-    public HeroDefinition Character { get; private set; }
+    public HeroDefinition Character { get; }
     public int[][][][] MagicEffects => m_data.Magic[Character.MagicKey];
     public List<Fighter> Actors { get; } = [];
     public IReadOnlyList<DustPuff> LandingDust => m_landingDust;
@@ -230,28 +229,6 @@ internal sealed class Game
         ViewCamera.Reset(CameraX, CameraY);
     }
 
-    public void SelectCharacter(int character) => m_pendingHero = Math.Clamp(character, 0, 2);
-
-    private void ApplyCharacterSelection()
-    {
-        // Finish an in-flight action before swapping scripts, so a grab cannot strand its victim.
-        var body = Hero.Mount ?? Hero;
-        if (m_pendingHero < 0 || MagicTick >= 0 || !body.IsFree)
-            return;
-        Character = HeroDefinition.All[m_pendingHero];
-        m_pendingHero = -1;
-        Hero.Moves = Character.Moves;
-        Hero.Palette = Character.Palette;
-        Hero.Combo = Hero.ComboTimer = 0;
-        Hero.SetState(FighterState.Idle, Character.Moves.Idle);
-        Potions = Math.Min(Potions, Character.PotionCapacity);
-        if (Hero.Mount != null)
-        {
-            body.Moves = Character.RidingMoves(body.Kind);
-            body.Combo = body.ComboTimer = 0;
-            body.SetState(FighterState.Idle, body.Moves.Idle);
-        }
-    }
     internal Fighter Add(ActorKind kind, Moves moves, int palette, int hp, double x, double z, int spawnParameter = 0)
     {
         var actor = new Fighter(++m_nextId, m_data, kind, moves, palette, hp) { X = x, Z = z, SpawnParameter = spawnParameter, Facing = -1, Cooldown = 35 + m_nextId * 13 % 45 };
@@ -312,7 +289,6 @@ internal sealed class Game
 
     private void TickSimulation(GameInput input)
     {
-        ApplyCharacterSelection();
         if (Complete || GameOver)
         {
             // End messages keep animating while the gameplay clock is stopped.

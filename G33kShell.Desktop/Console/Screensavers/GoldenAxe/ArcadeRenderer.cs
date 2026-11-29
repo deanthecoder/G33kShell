@@ -173,10 +173,9 @@ internal sealed class ArcadeRenderer
                 DrawCampfireShadows(screen, game);
         }
         ProfileStage?.Invoke("atmosphere and shadows");
-        if (game.Camp is { } camp)
+        if (game.Camp?.FrogPose() is { } frog)
         {
-            var frog = camp.FrogPose();
-            var feet = game.ProjectView(frog.X, frog.Z, game.Ground(frog.X, frog.Z));
+            var feet = game.ProjectView(frog.X, frog.Z, frog.Ground);
             if (effects)
                 DrawSoftEllipse(screen, feet.X, feet.Y, 6, 2, (100 - 4 * frog.Height) * effectOpacity / 255.0, EllipseEffect.Shadow);
             Sprite(screen, frog.Frame, 0x6d, feet.X, feet.Y - frog.Height, frog.Flip);

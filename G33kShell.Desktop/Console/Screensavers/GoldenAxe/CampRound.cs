@@ -24,6 +24,8 @@ internal sealed class CampRound
     private readonly ArcadeData m_data;
     private readonly int m_startingPotions;
     private readonly (double X, double Z) m_frogOrigin;
+    private int m_frogExitDirection;
+    private (int Tick, double X, double Z, double Ground)? m_frogTakeoff;
     private int m_wakeTick;
     private int? m_clearedAt;
     public int Ticks { get; private set; }
@@ -66,7 +68,22 @@ internal sealed class CampRound
         }
     }
 
-    public (int Frame, double X, double Z, double Height, bool Flip) FrogPose()
+    public (int Frame, double X, double Z, double Ground, double Height, bool Flip)? FrogPose()
+    {
+        if (m_frogTakeoff is not { } start)
+            return PatrolPose();
+
+        const int hopTicks = 20, pauseTicks = 3, stride = 48;
+        var age = Ticks - start.Tick;
+        var phase = Math.Min(age % (hopTicks + pauseTicks) / (double)hopTicks, 1);
+        var x = start.X + m_frogExitDirection * stride * (age / (hopTicks + pauseTicks) + phase);
+        var screenX = m_game.ProjectView(x, start.Z, 0).X;
+        if (screenX < -20 || screenX > ArcadeData.Width + 20)
+            return null;
+        return (HopFrame(phase), x, start.Z, start.Ground, 52 * phase * (1 - phase), m_frogExitDirection < 0);
+    }
+
+    private (int Frame, double X, double Z, double Ground, double Height, bool Flip) PatrolPose()
     {
         // Three hops across the clearing, then retrace them, pausing on each landing.
         ReadOnlySpan<int> stops = [0, 38, 94, 157, 94, 38, 0];
@@ -82,8 +99,30 @@ internal sealed class CampRound
         var x = m_frogOrigin.X + stops[hop] + dx * t;
         var z = m_frogOrigin.Z + depths[hop] + (depths[hop + 1] - depths[hop]) * t;
         var height = 4 * t * (1 - t) * (8 + Math.Abs(dx) / 8.0);
-        var frame = t == 0 ? 588 : t < 0.32 ? 589 : t < 0.69 ? 590 : 591;
-        return (frame, x, z, height, dx < 0);
+        return (HopFrame(t), x, z, m_game.Ground(x, z), height, dx < 0);
+    }
+
+    private static int HopFrame(double phase) =>
+        phase is <= 0 or >= 1 ? 588 : phase < 0.32 ? 589 : phase < 0.69 ? 590 : 591;
+
+    private void UpdateFrog()
+    {
+        var hero = m_game.Hero;
+        if (m_frogTakeoff.HasValue || hero.State == FighterState.Sleeping)
+            return;
+        var frog = PatrolPose();
+        if (m_frogExitDirection == 0)
+        {
+            var dx = hero.X - frog.X;
+            var dz = hero.Z - frog.Z;
+            if (dx * dx + dz * dz > 44 * 44)
+                return;
+            var screenX = m_game.ProjectView(frog.X, frog.Z, 0).X;
+            m_frogExitDirection = screenX < ArcadeData.Width / 2 ? -1 : 1;
+        }
+        // Finish an airborne hop before turning towards the exit.
+        if (frog.Height == 0)
+            m_frogTakeoff = (Ticks, frog.X, frog.Z, frog.Ground);
     }
 
     public void BeforeTick()
@@ -107,6 +146,7 @@ internal sealed class CampRound
 
     public void AfterTick()
     {
+        UpdateFrog();
         if (m_clearedAt == null && Ticks > 400 && !m_game.Actors.Any(a => a.Kind == ActorKind.Thief && !a.IsGone) &&
             (Ticks >= 1300 || !m_game.Actors.Any(a => !a.IsGone && a.Kind is ActorKind.Potion or ActorKind.Food)))
             m_clearedAt = Ticks;

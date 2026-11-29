@@ -1511,30 +1511,6 @@ public class GoldenAxeTests
         Assert.That(thief.Vy, Is.Zero);
     }
 
-    [Test]
-    public void CharacterChangePreservesHealthAndPositionAndWaitsForCurrentAttack()
-    {
-        if (!ArcadeData.IsAvailable)
-            Assert.Ignore("Bundled Golden Axe data is missing.");
-        var data = new ArcadeData(ArcadeData.AssetDirectory);
-        var game = new Game(data);
-        game.Hero.Health = 23;
-        var x = game.Hero.X;
-        var z = game.Hero.Z;
-        game.Tick(new GameInput(Attack: true));
-        game.SelectCharacter(2);
-        game.Tick(default);
-        Assert.That(game.Character.MagicKey, Is.EqualTo("ax"));
-        for (var tick = 0; tick < 120 && game.Character.MagicKey != "gilius"; tick++)
-            game.Tick(default);
-        Assert.That(game.Character.MagicKey, Is.EqualTo("gilius"));
-        Assert.That(game.Hero.Palette, Is.EqualTo(0x15));
-        Assert.That(game.Hero.Health, Is.EqualTo(23));
-        Assert.That(game.Hero.X, Is.EqualTo(x));
-        Assert.That(game.Hero.Z, Is.EqualTo(z));
-        Assert.That(game.Kills, Is.Zero);
-        Assert.That(game.MagicEffects.Length, Is.GreaterThanOrEqualTo(game.Character.MagicLevels));
-    }
     [TestCase(0)]
     [TestCase(1)]
     [TestCase(2)]
