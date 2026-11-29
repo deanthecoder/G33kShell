@@ -56,6 +56,8 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
     private IArcadeMap m_map;
     private int[] m_mapTint;
     private double m_mapSeconds;
+    private PauseScreen m_pause = new();
+    private bool CanPause => m_introTicks == 0 && m_titleTicks == 0 && m_selection == null;
 
     public GoldenAxeCanvas(int width, int height) : base(width, height, 60) => Name = "goldenaxe";
     public override bool IsReadyToRun => ArcadeData.IsAvailable;
@@ -127,6 +129,7 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
         CloseAudio();
         m_audio = HasSwitch("sfx") ? ArcadeAudio.TryOpen() : null;
         StartCycle();
+        m_pause = new PauseScreen();
         m_lastTime = Time;
         m_accumulator = 0;
         StartPixelScreen(ArcadeData.Width, ArcadeData.Height, reduceCrtGlow: HasSwitch("color"));
@@ -139,6 +142,18 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
         var now = Time;
         var elapsed = now - m_lastTime;
         m_lastTime = now;
+        if (m_keyboard.TakePausePress() && CanPause)
+        {
+            m_pause.Toggle(m_game, m_map != null);
+            m_audio?.SetPaused(m_pause.Paused);
+            m_keyboard.Read();
+        }
+        if (m_pause.Paused)
+        {
+            m_keyboard.Read();
+            DrawFrame(FadeLevel(m_game, m_endTicks), elapsed);
+            return;
+        }
         if (m_map == null)
             m_accumulator += Math.Clamp(elapsed, 0, 0.1);
         else
@@ -225,54 +240,64 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
             var levelVisible = m_map == null && m_introTicks == 0 && m_titleTicks == 0 && m_selection == null;
             audio.Update(music, elapsed, levelVisible ? fade / 30f : m_selection?.Brightness ?? 1f);
         }
-        using (PixelScreen.Lock(out var pixels))
+        DrawFrame(fade, elapsed);
+    }
+
+    private void DrawFrame(int fade, double elapsed)
+    {
+        using var frame = PixelScreen.Lock(out var pixels);
+        DrawScene(pixels, fade);
+        if (CanPause && (m_map == null || m_pause.Paused))
+            m_pause.Draw(pixels, m_renderer, m_game, elapsed, HasSwitch("color") ? null : Foreground);
+    }
+
+    private void DrawScene(PixelScreenData pixels, int fade)
+    {
+        if (m_map != null)
         {
-            if (m_map != null)
-            {
-                pixels.OutputColorCurve = null;
-                if (!HasSwitch("color"))
-                    m_mapTint ??= ArcadeMapRecording.CreateTint(Background ?? Rgb.Black, Foreground ?? Rgb.White);
-                m_map.Draw(pixels, HasSwitch("color") ? null : m_mapTint, m_mapSeconds);
-                return;
-            }
-
-            if (m_introTicks > 0)
-            {
-                m_introPalette ??= OpeningPalette(m_intro.Palette);
-                var introFade = Math.Min(IntroDurationTicks - m_introTicks, m_introTicks);
-                m_intro.Draw(pixels, m_introPalette, Math.Min(1.0, introFade / (double)IntroFadeTicks));
-                return;
-            }
-
-            if (m_titleTicks > 0)
-            {
-                m_titlePalette ??= OpeningPalette(m_animatedTitle?.Palette ?? m_title.Palette);
-                if (m_animatedTitle != null)
-                {
-                    var tick = AnimatedTitle.DurationTicks - m_titleTicks;
-                    m_animatedTitle.Draw(pixels, m_titlePalette, tick);
-                    if (m_fadeInTitle && tick < IntroFadeTicks)
-                        ArcadeTitleCard.ApplyBrightness(pixels, tick / (double)IntroFadeTicks);
-                    return;
-                }
-                var brightness = m_fadeInTitle
-                    ? Math.Min(1.0, (ArcadeTitleCard.DurationTicks - m_titleTicks) / (double)IntroFadeTicks)
-                    : 1.0;
-                m_title.Draw(pixels, m_titlePalette, brightness);
-                return;
-            }
-
-            if (m_selection != null)
-            {
-                m_selectionPalette ??= OpeningPalette(m_selection.Palette);
-                m_selection.Draw(pixels, m_selectionPalette);
-                return;
-            }
-
-            pixels.SetPalette(GetFadePalette(fade));
-            m_renderer.Draw(pixels, m_game, tint: HasSwitch("color") ? null : Foreground, effectOpacity: (byte)(255 * fade / 30),
-                showTerrainShade: HasSwitch("ao"));
+            pixels.OutputColorCurve = null;
+            if (!HasSwitch("color"))
+                m_mapTint ??= ArcadeMapRecording.CreateTint(Background ?? Rgb.Black, Foreground ?? Rgb.White);
+            m_map.Draw(pixels, HasSwitch("color") ? null : m_mapTint, m_mapSeconds);
+            return;
         }
+
+        if (m_introTicks > 0)
+        {
+            m_introPalette ??= OpeningPalette(m_intro.Palette);
+            var introFade = Math.Min(IntroDurationTicks - m_introTicks, m_introTicks);
+            m_intro.Draw(pixels, m_introPalette, Math.Min(1.0, introFade / (double)IntroFadeTicks));
+            return;
+        }
+
+        if (m_titleTicks > 0)
+        {
+            m_titlePalette ??= OpeningPalette(m_animatedTitle?.Palette ?? m_title.Palette);
+            if (m_animatedTitle != null)
+            {
+                var tick = AnimatedTitle.DurationTicks - m_titleTicks;
+                m_animatedTitle.Draw(pixels, m_titlePalette, tick);
+                if (m_fadeInTitle && tick < IntroFadeTicks)
+                    ArcadeTitleCard.ApplyBrightness(pixels, tick / (double)IntroFadeTicks);
+                return;
+            }
+            var brightness = m_fadeInTitle
+                ? Math.Min(1.0, (ArcadeTitleCard.DurationTicks - m_titleTicks) / (double)IntroFadeTicks)
+                : 1.0;
+            m_title.Draw(pixels, m_titlePalette, brightness);
+            return;
+        }
+
+        if (m_selection != null)
+        {
+            m_selectionPalette ??= OpeningPalette(m_selection.Palette);
+            m_selection.Draw(pixels, m_selectionPalette);
+            return;
+        }
+
+        pixels.SetPalette(GetFadePalette(fade));
+        m_renderer.Draw(pixels, m_game, tint: HasSwitch("color") ? null : Foreground, effectOpacity: (byte)(255 * fade / 30),
+            showTerrainShade: HasSwitch("ao"));
     }
 
     private void FinishMap()

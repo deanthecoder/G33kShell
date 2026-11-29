@@ -2132,6 +2132,43 @@ public class GoldenAxeGameplayTests
     }
 
     [Test]
+    public void TurtleVillageReinforcementWalksInFromBehindTheScrollStop()
+    {
+        var game = new Game(m_areas[1]);
+        AdvanceTo(game, 4944);
+        var hero = game.Hero;
+        hero.X = game.Progress + 280;
+        hero.Z = game.FindFloor(hero.X, 4272);
+        hero.Y = game.Ground(hero.X, hero.Z);
+        game.Tick(default);
+        var amazon = game.Actors.Single(a => a.Kind == ActorKind.Amazon);
+        for (var tick = 0; tick < 90; tick++)
+            game.Tick(default);
+        Assert.That(game.ProjectView(amazon.X, amazon.Z, amazon.Y).X, Is.GreaterThan(24));
+        Assert.That(game.Progress, Is.EqualTo(4944));
+    }
+
+    [Test]
+    public void CastleCameraFollowsTheLandingDuringTheFirstLockedFight()
+    {
+        var game = new Game(m_areas[4]);
+        AdvanceTo(game, 4394);
+        var hero = game.Hero;
+        hero.X = 4544;
+        hero.Z = 4200;
+        hero.Y = game.Ground(hero.X, hero.Z);
+        var upperDeck = hero.Y;
+        game.Add(ActorKind.Skeleton, Moves.Skeleton, 0x71, 16, 4570, 4236);
+        for (var tick = 0; tick < 90; tick++)
+        {
+            game.Tick(tick < 32 ? new GameInput(Z: 1) : default);
+            Assert.That(game.ProjectView(hero.X, hero.Z, hero.Y).Y, Is.LessThan(ArcadeData.Height));
+        }
+        Assert.That(hero.Y - upperDeck, Is.EqualTo(56));
+        Assert.That(game.Progress, Is.EqualTo(4394));
+    }
+
+    [Test]
     public void CastleOpeningShowsTheDropBeforeThePlayerStepsOff()
     {
         var game = new Game(m_areas[4]);

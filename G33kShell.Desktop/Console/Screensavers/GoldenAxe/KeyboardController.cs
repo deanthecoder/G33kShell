@@ -20,6 +20,7 @@ internal sealed class KeyboardController
     private readonly object m_lock = new();
     private readonly HashSet<Key> m_held = [];
     private bool m_attack, m_jump, m_magic, m_dismount;
+    private bool m_pausePressed;
     private Key m_lastDirection;
     private Key m_runDirection;
     private long m_lastDirectionTime;
@@ -43,6 +44,9 @@ internal sealed class KeyboardController
                 case Key.RightCtrl:
                     m_attack = true;
                     break;
+                case Key.P:
+                    m_pausePressed = !m_pausePressed;
+                    break;
                 case Key.Space:
                     if (m_held.Contains(Key.LeftShift) || m_held.Contains(Key.RightShift))
                         m_dismount = true;
@@ -60,6 +64,16 @@ internal sealed class KeyboardController
                     m_lastDirectionTime = now;
                     break;
             }
+        }
+    }
+
+    public bool TakePausePress()
+    {
+        lock (m_lock)
+        {
+            var pressed = m_pausePressed;
+            m_pausePressed = false;
+            return pressed;
         }
     }
 
@@ -82,6 +96,7 @@ internal sealed class KeyboardController
         lock (m_lock)
         {
             m_held.Clear();
+            m_pausePressed = false;
             m_attack = m_jump = m_magic = m_dismount = false;
             m_lastDirection = m_runDirection = Key.None;
             m_lastDirectionTime = 0;

@@ -102,7 +102,7 @@ internal sealed class CampRound
         return (HopFrame(t), x, z, m_game.Ground(x, z), height, dx < 0);
     }
 
-    private static int HopFrame(double phase) =>
+    internal static int HopFrame(double phase) =>
         phase is <= 0 or >= 1 ? 588 : phase < 0.32 ? 589 : phase < 0.69 ? 590 : 591;
 
     private void UpdateFrog()

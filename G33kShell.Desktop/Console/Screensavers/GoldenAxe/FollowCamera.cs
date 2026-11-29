@@ -20,7 +20,9 @@ internal sealed class FollowCamera
 
     public void Tick(Game game, ArcadeData data)
     {
-        if (game.IsCamp || Math.Abs(game.CameraX - m_x) > 96 || Math.Abs(game.CameraY - m_y) > 96)
+        var targetX = game.FramingCameraX;
+        var followingLowerDeck = targetX < game.CameraX;
+        if (game.IsCamp || !followingLowerDeck && (Math.Abs(game.CameraX - m_x) > 96 || Math.Abs(game.CameraY - m_y) > 96))
         {
             Reset(game.CameraX, game.CameraY);
             if (!game.IsCamp)
@@ -31,11 +33,14 @@ internal sealed class FollowCamera
         // At 60 Hz this settles 95% of a stationary offset in about 0.6 seconds.
         const double follow = 0.08;
         var previousY = m_y;
-        m_x += (game.CameraX - m_x) * follow;
+        if (followingLowerDeck)
+            m_x += Math.Clamp(targetX - m_x, -5, 5);
+        else
+            m_x += (targetX - m_x) * follow;
         m_y += (game.CameraY - m_y) * follow;
         var feet = game.Project(game.Hero.X, game.Hero.Z, game.Hero.Y);
-        // Never lead the logical camera into a locked stage, or leave a moving hero off-screen.
-        m_x = Math.Clamp(m_x, game.CameraX, game.CameraX + Math.Clamp(304 - feet.X, 0, 28));
+        // Keep the hero in frame while the view catches up to the terrain.
+        m_x = Math.Clamp(m_x, targetX, game.CameraX + Math.Clamp(304 - feet.X, 0, 28));
         m_y = Math.Clamp(m_y, game.CameraY + Math.Max(-16, Math.Min(0, 32 - feet.Y)),
             game.CameraY + Math.Min(16, Math.Max(0, game.BottomFeetLimit + 2 - feet.Y)));
         var range = data.CameraRange(X);

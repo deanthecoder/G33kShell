@@ -1770,6 +1770,20 @@ internal sealed class ArcadeRenderer
 
     private static bool IsOpaquePen(byte pen) => pen is > 0 and < 15;
 
+    internal void DrawPauseLabel(PixelScreenData screen, Rgb ink)
+    {
+        const string label = "PAUSE";
+        // Bake the scene first so the lettering stays legible even during a full palette fade.
+        screen.OffsetScene(0, 0);
+        var white = screen.Palette[m_data.White];
+        var black = screen.Palette[m_data.Black];
+        screen.Palette[m_data.White] = ink ?? Rgb.White;
+        screen.Palette[m_data.Black] = Rgb.Black;
+        Text(screen, label, (screen.Width - label.Length * 8) / 2, (screen.Height - 8) / 2);
+        screen.Palette[m_data.White] = white;
+        screen.Palette[m_data.Black] = black;
+    }
+
     private void Text(PixelScreenData screen, string text, int left, int top, int color = -1, int shadowColor = -1)
     {
         for (var i = 0; i < text.Length; i++)

@@ -129,6 +129,18 @@ internal sealed class Game
     public int EagleSkyTick { get; private set; } = -1;
     public double CameraX { get; private set; }
     public double CameraY { get; private set; }
+    internal double FramingCameraX
+    {
+        get
+        {
+            // The castle's lower decks first have a complete viewport at scenery column 38.
+            const int lowerDeckCameraX = -7 - 38 * 8;
+            if (AreaIndex != 4 || IsCamp || CameraX <= lowerDeckCameraX)
+                return CameraX;
+            var body = Hero.Mount ?? Hero;
+            return Ground(body.X, body.Z) is >= 4800 and < 5248 ? lowerDeckCameraX : CameraX;
+        }
+    }
     public FollowCamera ViewCamera { get; } = new();
     public int AreaIndex => m_data.AreaIndex;
     public double Progress => 4096 - CameraX - 7;
@@ -266,7 +278,7 @@ internal sealed class Game
     private static (double X, double Y) Project(double x, double z, double y, double cameraX, double cameraY) =>
         (x - 4096 + cameraX + 8, z - 4096 - Math.Floor((z - 4096) / 4) + y - 4096 + cameraY);
 
-    private (int Low, int High) CameraRange() => m_data.CameraRange(CameraX, extendLower: !IsCamp);
+    private (int Low, int High) CameraRange() => m_data.CameraRange(FramingCameraX, extendLower: !IsCamp);
 
     public void Tick(GameInput input)
     {

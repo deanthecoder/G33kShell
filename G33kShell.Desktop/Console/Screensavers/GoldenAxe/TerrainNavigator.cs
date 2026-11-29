@@ -28,6 +28,14 @@ internal static class TerrainNavigator
         const int cellSize = 8;
         var canJump = !actor.IsMount && actor.Moves.Jump != 0;
         var start = (X: (int)Math.Floor(actor.X / cellSize), Z: (int)Math.Floor(actor.Z / cellSize));
+        var left = game.Progress + (allowExit ? -64 : 12);
+        var right = game.Progress + (allowExit ? 448 : 360);
+        // Reinforcements can start behind the camera, outside the normal search window.
+        if (actor.IsEnemy || actor.Rider?.IsEnemy == true)
+        {
+            left = Math.Min(left, start.X * cellSize);
+            right = Math.Max(right, (start.X + 1) * cellSize);
+        }
         var queue = new PriorityQueue<(int X, int Z), double>();
         var cost = new Dictionary<(int X, int Z), double> { [start] = 0 };
         var previous = new Dictionary<(int X, int Z), (int X, int Z)>();
@@ -51,7 +59,7 @@ internal static class TerrainNavigator
                 var next = (X: cell.X + direction.X, Z: cell.Z + direction.Z);
                 var x = next.X * cellSize + 4;
                 var z = next.Z * cellSize + 4;
-                if (x < game.Progress + (allowExit ? -64 : 12) || x > game.Progress + (allowExit ? 448 : 360) || z < 3976 || z > 4472)
+                if (x < left || x > right || z < 3976 || z > 4472)
                     continue;
                 var floor = game.Ground(x, z);
                 if (floor <= 3840 || floor >= 5248 || height - floor > (canJump ? 56 : 12) || allowExit && floor - height > 12)

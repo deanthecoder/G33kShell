@@ -27,6 +27,8 @@ internal sealed class ArcadeAudio : IDisposable
     private int m_track;
     private float m_gain;
     private bool m_closed;
+    private bool m_resumeMusic;
+    private readonly List<Sound> m_pausedSounds = [];
 
     private ArcadeAudio() { }
 
@@ -100,6 +102,36 @@ internal sealed class ArcadeAudio : IDisposable
             var (start, end) = ArcadeMusic.Loop(m_track);
             if (Raylib.GetMusicTimePlayed(m_music) >= end)
                 Raylib.SeekMusicStream(m_music, start);
+        }
+    }
+
+    public void SetPaused(bool paused)
+    {
+        lock (m_lock)
+        {
+            if (m_closed)
+                return;
+            if (paused)
+            {
+                m_resumeMusic = Raylib.IsMusicValid(m_music) && Raylib.IsMusicStreamPlaying(m_music);
+                if (m_resumeMusic)
+                    Raylib.PauseMusicStream(m_music);
+                foreach (var sound in m_effects.Values)
+                {
+                    if (!Raylib.IsSoundValid(sound) || !Raylib.IsSoundPlaying(sound))
+                        continue;
+                    Raylib.PauseSound(sound);
+                    m_pausedSounds.Add(sound);
+                }
+            }
+            else
+            {
+                if (m_resumeMusic)
+                    Raylib.ResumeMusicStream(m_music);
+                foreach (var sound in m_pausedSounds)
+                    Raylib.ResumeSound(sound);
+                m_pausedSounds.Clear();
+            }
         }
     }
 
