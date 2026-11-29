@@ -19,6 +19,8 @@ Boot into a CRT desktop with a BIOS memory check, glowing phosphor text and a sh
 
 Choose Ax Battler, Tyris Flare or Gilius Thunderhead and fight your way to Death Adder. Ride a fire-breathing dragon, chase potion thieves and cast each hero’s signature magic. The original arcade artwork sits alongside drifting feathers, smoke and firelight. Keep an eye on the back of the clearing when the party stops for the night.
 
+[Play the full standalone Golden Axe game for Windows and Mac](https://github.com/deanthecoder/GoldenAxe).
+
 ![A frog hops behind the sleeping dwarf as thieves enter camp](img/golden-axe-camp-frog.gif)
 
 | At the prompt | What happens |
@@ -76,7 +78,7 @@ Type `screensaver -l` to browse, then `screensaver <name>` to try one. Use `scre
 
 ## Credits and license
 
-Thanks to **atomic14** for the Golden Axe extraction and documentation that made startnig this native C# recreation much easier. Golden Axe and its original game data and artwork belong to Sega. [atomic14’s Golden Axe project](https://github.com/atomic14/golden-axe)
+Thanks to **atomic14** for the Golden Axe extraction and documentation that made starting this native C# recreation much easier. Golden Axe and its original game data and artwork belong to Sega. [atomic14’s Golden Axe project](https://github.com/atomic14/golden-axe)
 
 The aquarium uses Kenney’s CC0 Fish Pack. Quiverbloom was inspired by Vitaliy Kaurov’s visualization and equations shared by Daniel Sanchez. [Kenney Fish Pack](https://kenney.nl/assets/fish-pack) · [Wolfram Community visualization](https://community.wolfram.com/groups/-/m/t/3516580)
 
