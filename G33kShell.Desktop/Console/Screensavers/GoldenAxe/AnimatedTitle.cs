@@ -24,7 +24,9 @@ internal sealed class AnimatedTitle
     private readonly int m_firstBlendPen;
     private readonly ArcadeData m_data;
     private readonly byte[] m_layers, m_letters, m_splat, m_logo;
-    private readonly byte m_key, m_black;
+    private readonly byte m_key, m_black, m_glint;
+    private readonly bool[] m_emblemOutline = new bool[Width * Height];
+    private readonly bool[] m_polishedGold = new bool[256];
     private readonly (byte Light, byte Dark)[] m_sky;
     internal Rgb[] Palette { get; }
 
@@ -62,6 +64,20 @@ internal sealed class AnimatedTitle
         Palette = Enumerable.Repeat(Rgb.Black, 256).ToArray();
         colors.CopyTo(Palette);
         m_firstBlendPen = colors.Count;
+        // Use the original pale gold for the reflection so the tinted display follows its own palette.
+        m_glint = checked((byte)colors.IndexOf(new Rgb(255, 247, 181)));
+        for (var i = 0; i < colors.Count; i++)
+            m_polishedGold[i] = colors[i].R >= 197 && colors[i].R > colors[i].G && colors[i].G > colors[i].B;
+        for (var y = 1; y < Height - 1; y++)
+        for (var x = 1; x < Width - 1; x++)
+        {
+            var pos = (256 + y) * Width + x;
+            if (m_layers[pos] != m_black)
+                continue;
+            for (var dy = -1; dy <= 1; dy++)
+            for (var dx = -1; dx <= 1; dx++)
+                m_emblemOutline[y * Width + x] |= m_layers[pos + dy * Width + dx] == m_key;
+        }
     }
 
     internal void Draw(PixelScreenData screen, Rgb[] palette, int elapsed)
@@ -86,7 +102,7 @@ internal sealed class AnimatedTitle
 
         if (tick <= FadeStart)
             DrawLetters(screen, tick, behind: true);
-        Layer(screen, 256, Height, Math.Max(0, 493 - tick));
+        DrawEmblem(screen, Math.Max(0, 493 - tick), tick);
         if (tick <= FadeStart)
             DrawLetters(screen, tick, behind: false);
         else if (tick < FadeStart + FadeTicks)
@@ -214,6 +230,30 @@ internal sealed class AnimatedTitle
         visible.Sort(static (a, b) => a.Depth.CompareTo(b.Depth));
         foreach (var (_, frame, left, top, width, height) in visible)
             Sprite(screen, frame, m_letters, left, top, width, height);
+    }
+
+    private void DrawEmblem(PixelScreenData screen, int top, int tick)
+    {
+        // A single diagonal reflection passes over the raised gold after the emblem settles.
+        var sweep = (tick - 508) * 6;
+        for (var y = 0; top + y < Height; y++)
+        for (var x = 0; x < Width; x++)
+        {
+            var offset = y * Width + x;
+            var pen = m_layers[256 * Width + offset];
+            if (pen == m_key)
+                continue;
+            var destination = top * Width + offset;
+            if (m_emblemOutline[offset])
+                pen = Blend(screen, screen.Pixels[destination], m_black, 0.20);
+            else if (m_polishedGold[pen])
+            {
+                var distance = Math.Abs(x + y / 3 - sweep);
+                if (distance < 12)
+                    pen = Blend(screen, pen, m_glint, distance < 4 ? 0.70 : distance < 8 ? 0.45 : 0.20);
+            }
+            screen.Pixels[destination] = pen;
+        }
     }
 
     private void Layer(PixelScreenData screen, int sourceY, int height, int top, double opacity = 1)
