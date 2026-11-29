@@ -249,7 +249,7 @@ public sealed class GoldenAxeCanvas : PixelScreensaverBase, IInteractiveScreensa
             var music = m_introTicks > 0 ? 0 : m_titleTicks > 0 || m_selection != null ? 0xc5 :
                 m_map != null ? 0xc7 : ArcadeMusic.ForGame(m_game);
             var levelVisible = m_map == null && m_introTicks == 0 && m_titleTicks == 0 && m_selection == null;
-            audio.Update(music, elapsed, levelVisible ? fade / 30f : 1f);
+            audio.Update(music, elapsed, levelVisible ? fade / 30f : m_selection?.Brightness ?? 1f);
         }
         using (PixelScreen.Lock(out var pixels))
         {

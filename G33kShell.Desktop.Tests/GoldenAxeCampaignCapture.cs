@@ -105,7 +105,7 @@ public sealed class GoldenAxeCampaignCapture
         {
             if (m_tick % 2 == 0)
                 selection.Draw(m_screen, selection.Palette);
-            FinishTick(0xc5, 1);
+            FinishTick(0xc5, selection.Brightness);
         }
     }
 

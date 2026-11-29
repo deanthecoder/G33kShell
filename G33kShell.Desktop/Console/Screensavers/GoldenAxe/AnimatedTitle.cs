@@ -61,11 +61,10 @@ internal sealed class AnimatedTitle
         int[] darkRed = [8, 16, 25, 33, 41, 49, 58, 66];
         m_sky = skyPens.Select((pen, i) => (pen, Pen(new Rgb((byte)darkRed[i],
             (byte)(colors[pen].G - 107), (byte)(colors[pen].B - 107))))).ToArray();
+        m_glint = Pen(new Rgb(255, 251, 213));
         Palette = Enumerable.Repeat(Rgb.Black, 256).ToArray();
         colors.CopyTo(Palette);
         m_firstBlendPen = colors.Count;
-        // Use the original pale gold for the reflection so the tinted display follows its own palette.
-        m_glint = checked((byte)colors.IndexOf(new Rgb(255, 247, 181)));
         for (var i = 0; i < colors.Count; i++)
             m_polishedGold[i] = colors[i].R >= 197 && colors[i].R > colors[i].G && colors[i].G > colors[i].B;
         for (var y = 1; y < Height - 1; y++)
@@ -108,7 +107,10 @@ internal sealed class AnimatedTitle
         else if (tick < FadeStart + FadeTicks)
             CrossfadeTitle(screen, tick);
         else
-            Sprite(screen, 1127, m_logo, 17, LogoTop, 287, LogoHeight);
+        {
+            int? sweep = tick is >= 632 and <= 685 ? (tick - 632) * 6 - 12 : null;
+            Sprite(screen, 1127, m_logo, 17, LogoTop, 287, LogoHeight, glintX: sweep);
+        }
         if (tick >= 596)
             Sprite(screen, 959, m_splat, 146, 14, 31, 32, FadeOpacity(tick - 596));
         if (tick >= 620)
@@ -247,13 +249,15 @@ internal sealed class AnimatedTitle
             if (m_emblemOutline[offset])
                 pen = Blend(screen, screen.Pixels[destination], m_black, 0.20);
             else if (m_polishedGold[pen])
-            {
-                var distance = Math.Abs(x + y / 3 - sweep);
-                if (distance < 12)
-                    pen = Blend(screen, pen, m_glint, distance < 4 ? 0.70 : distance < 8 ? 0.45 : 0.20);
-            }
+                pen = GlintPen(screen, pen, x + y / 3 - sweep);
             screen.Pixels[destination] = pen;
         }
+    }
+
+    private byte GlintPen(PixelScreenData screen, byte pen, int offset)
+    {
+        var strength = Math.Abs(offset) switch { < 4 => 0.80, < 8 => 0.52, < 12 => 0.24, _ => 0 };
+        return strength == 0 ? pen : Blend(screen, pen, m_glint, strength);
     }
 
     private void Layer(PixelScreenData screen, int sourceY, int height, int top, double opacity = 1)
@@ -270,7 +274,7 @@ internal sealed class AnimatedTitle
         }
     }
 
-    private void Sprite(PixelScreenData screen, int id, byte[] palette, int left, int top, int width, int height, double opacity = 1)
+    private void Sprite(PixelScreenData screen, int id, byte[] palette, int left, int top, int width, int height, double opacity = 1, int? glintX = null)
     {
         var frame = m_data.Frames[id];
         for (var y = Math.Max(0, -top); y < height && top + y < Height; y++)
@@ -281,7 +285,8 @@ internal sealed class AnimatedTitle
             if (pen is > 0 and < 15)
             {
                 var index = (top + y) * Width + left + x;
-                screen.Pixels[index] = opacity >= 1 ? palette[pen] : Blend(screen, screen.Pixels[index], palette[pen], opacity);
+                var color = glintX is int sweep ? GlintPen(screen, palette[pen], x + y / 3 - sweep) : palette[pen];
+                screen.Pixels[index] = opacity >= 1 ? color : Blend(screen, screen.Pixels[index], color, opacity);
             }
         }
     }
